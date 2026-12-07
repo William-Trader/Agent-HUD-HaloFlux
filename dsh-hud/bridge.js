@@ -1959,8 +1959,9 @@ function ingest(st) {
   function readoutCascade(x, w, h, box, now) {
     const d = readoutData(now);
     const accent = HF_CFG.accent;
-    const gw = 34 * LBL, gh = Math.min(box.h * 0.62, 420 * LBL);
-    const gx = 34, gy = box.bot - gh - 46 * LBL;
+    const NEARY = box.bot - 40;                 // same near baseline as the lanes
+    const gw = 34 * LBL, gh = Math.min(box.h * 0.66, NEARY - (box.y + 150));
+    const gx = 34, gy = NEARY - gh;
     /* gauge body */
     x.fillStyle = 'rgba(6,9,15,.80)'; rrect(x, gx, gy, gw, gh, 5 * LBL); x.fill();
     x.strokeStyle = hexA(accent, 0.30); x.lineWidth = M_HAIR * 1.3 * LBL; rrect(x, gx, gy, gw, gh, 5 * LBL); x.stroke();
@@ -2530,147 +2531,153 @@ function ingest(st) {
     const now = modeNow();
     const box = modeBox(w, h);
     const P_CH = Math.max(2, Math.round(sv('channels'))), P_DROP = sv('drop'), P_RIP = sv('ripple'), P_W = sv('width');
-    const horizon = box.y + 210, floorY = box.bot - 46;
-    const vanishX = box.cx;
-    /* the perspective floor, horizon glow and water surface are identical every frame:
-       bake them into the cached background instead of ~15 strokes + 3 gradients per tick */
+    /* ONE vanishing point + baseline shared by the floor grid AND the lanes, so their
+       angles match exactly. The old code gave lanes an independent horizontal far-line,
+       which is why the agent tracks never lined up with the background perspective. */
+    const VPX = box.cx, VPY = box.y + 150;         // vanishing point on the horizon
+    const NEARY = box.bot - 40;                     // near baseline (bottom of the floor)
+    const FAR = 0.74;                               // how far lanes recede toward the VP
+    const lanePt = function (fx, fhw, t) {          // t: 0 near .. 1 at the horizon
+      return { y: NEARY + (VPY - NEARY) * t, cx: fx + (VPX - fx) * t, hw: fhw * (1 - 0.94 * t) };
+    };
     const bg = bgLayer('cascade', w, h, dpr, function (g) {
       stageBg(g, w, h, box, '#1f7fa8');
       blitGlow(g, '#0e2438', w * 0.5, box.top, w * 0.62, 0.75);
-      for (let i = -8; i <= 8; i++) {
-        const fxp = vanishX + i * (w * 0.115);
-        hline(g, vanishX + i * 6, horizon, fxp, floorY + 30, 'rgba(140,206,240,0.16)', M_HAIR * LBL);
+      /* radial floor lines, every one through the SAME VP */
+      for (let i = -11; i <= 11; i++) {
+        hline(g, VPX, VPY, VPX + i * (w * 0.105), NEARY + 26, 'rgba(140,206,240,0.15)', M_HAIR * LBL);
       }
-      for (let r = 1; r <= 6; r++) {
-        const tt = r / 6, yy = horizon + (floorY + 24 - horizon) * (tt * tt);
-        hline(g, 0, yy, w, yy, 'rgba(140,206,240,' + (0.07 + 0.07 * tt) + ')', M_HAIR * LBL);
+      /* perspective-spaced depth lines between the outer rails */
+      for (let r = 1; r <= 7; r++) {
+        const t = r / 7, y = NEARY + (VPY - NEARY) * t, spread = 1 - t;
+        hline(g, VPX - w * 1.15 * spread, y, VPX + w * 1.15 * spread, y, 'rgba(140,206,240,' + (0.05 + 0.07 * (1 - t)) + ')', M_HAIR * LBL);
       }
-      const hg = g.createLinearGradient(0, horizon - 26, 0, horizon + 30);
+      /* horizon glow sits exactly on the vanishing line */
+      const hg = g.createLinearGradient(0, VPY - 30, 0, VPY + 34);
       hg.addColorStop(0, 'rgba(120,190,225,0)');
-      hg.addColorStop(0.55, hexA(HF_CFG.accent, 0.10));
+      hg.addColorStop(0.55, hexA(HF_CFG.accent, 0.12));
       hg.addColorStop(1, 'rgba(120,190,225,0)');
-      g.fillStyle = hg; g.fillRect(0, horizon - 26, w, 56);
-      const surf = g.createLinearGradient(0, floorY - 36, 0, floorY + 18);
+      g.fillStyle = hg; g.fillRect(0, VPY - 30, w, 64);
+      const surf = g.createLinearGradient(0, NEARY - 30, 0, NEARY + 22);
       surf.addColorStop(0, 'rgba(140,206,240,0)');
       surf.addColorStop(0.72, hexA(HF_CFG.accent, 0.07));
       surf.addColorStop(1, 'rgba(140,206,240,0)');
-      g.fillStyle = surf; g.fillRect(0, floorY - 36, w, 54);
-      hline(g, 0, floorY, w, floorY, hexA(HF_CFG.accent, 0.24), M_HAIR * 1.4 * LBL);
+      g.fillStyle = surf; g.fillRect(0, NEARY - 30, w, 52);
     });
     x.drawImage(bg, 0, 0, w, h);
     const ws = now.workers.slice(0, P_CH);
     if (!ws.length) return;
     const cols = ws.length;
-
-    /* aspect-adaptive perspective: on very wide stages ease the convergence and
-       widen lanes so the field fills the frame instead of bunching to the centre */
     const aspect = w / Math.max(1, h);
-    const backCompress = Math.max(0.30, Math.min(0.54, 0.30 + (aspect - 1.6) * 0.16));
-    const laneBase = 245 + Math.max(0, aspect - 1.78) * 150;
-    const laneTop = horizon + 4, laneBot = floorY + 8;
-    /* reserve a left gutter so the gauge + readout never sit on top of the channels */
-    const fieldL = 322 * LBL, fieldR = w - 26;
-    const spanW = Math.min(Math.max(120, fieldR - fieldL), cols * laneBase * P_W);
-    const left = fieldL + ((fieldR - fieldL) - spanW) / 2;
+    const laneBase = 250 + Math.max(0, aspect - 1.78) * 240;
+    const railW = Math.min(330, w * 0.21);
+    const fieldL = 360 * LBL, fieldR = w - railW - 96;
+    const fieldW = Math.max(160, fieldR - fieldL);
+    /* cap to ~0.80 of the width and centre it: fills ultrawide without stretching the
+       lanes to both edges, and keeps clear margins from the rail and the gauge */
+    const spanW = Math.min(fieldW, cols * laneBase * P_W, w * 0.80);
+    const left = fieldL + (fieldW - spanW) / 2;
     const colW = spanW / cols;
-    const depthOf = function (i) {
-      const mid = (cols - 1) / 2;
-      const off = Math.abs(i - mid) / Math.max(1, mid || 1);
-      return 1 - 0.55 * off;
-    };
 
     ws.forEach(function (wk, i) {
-      const fx = left + colW * (i + 0.5);                        // near centre on the floor
-      const bx = vanishX + (fx - vanishX) * backCompress;        // far centre toward the vanishing point
-      const fhw = colW * 0.36, bhw = fhw * backCompress;         // half-width front / back
+      const fhw = colW * 0.36;
+      const fx = left + colW * (i + 0.5);
+      const near = { y: NEARY, cx: fx, hw: fhw };
+      const far = lanePt(fx, fhw, FAR);
       const load = wk.load, col = actCol(wk), flash = flashOf(wk.id);
-      const depth = Math.max(0.35, 1 - Math.abs(fx - vanishX) / (w * 0.62));
+      const depth = Math.max(0.4, 1 - Math.abs(fx - VPX) / (w * 0.62));
       const dsc = 0.6 + 0.5 * depth;
-      const a = Math.min(1, fogA(0.66 + 0.44 * depth, 1) * (1 + (1 - depth) * 0.65));
+      const a = Math.min(1, fogA(0.66 + 0.44 * depth, 1) * (1 + (1 - depth) * 0.6));
 
-      /* the lane: a real perspective trapezoid, wide in front, converging at the back */
-      const lg = x.createLinearGradient(0, laneTop, 0, laneBot);
+      /* lane body: trapezoid from the near baseline up to the far mouth, on the shared VP */
+      const lg = x.createLinearGradient(0, far.y, 0, near.y);
       lg.addColorStop(0, hexA(col, a * 0.05));
       lg.addColorStop(1, hexA(col, a * (0.16 + 0.22 * load)));
       x.beginPath();
-      x.moveTo(bx - bhw, laneTop); x.lineTo(bx + bhw, laneTop);
-      x.lineTo(fx + fhw, laneBot); x.lineTo(fx - fhw, laneBot);
+      x.moveTo(far.cx - far.hw, far.y); x.lineTo(far.cx + far.hw, far.y);
+      x.lineTo(near.cx + near.hw, near.y); x.lineTo(near.cx - near.hw, near.y);
       x.closePath(); x.fillStyle = lg; x.fill();
+      /* rails: soft body then crisp edge — both aim at the same VP as the floor */
       x.strokeStyle = hexA(col, a * 0.12); x.lineWidth = 3.2 * LBL;
-      x.beginPath(); x.moveTo(bx - bhw, laneTop); x.lineTo(fx - fhw, laneBot); x.stroke();
-      x.beginPath(); x.moveTo(bx + bhw, laneTop); x.lineTo(fx + fhw, laneBot); x.stroke();
+      x.beginPath(); x.moveTo(far.cx - far.hw, far.y); x.lineTo(near.cx - near.hw, near.y); x.stroke();
+      x.beginPath(); x.moveTo(far.cx + far.hw, far.y); x.lineTo(near.cx + near.hw, near.y); x.stroke();
       x.strokeStyle = hexA(col, a * (0.34 + 0.40 * load)); x.lineWidth = M_HAIR * 1.4 * LBL;
-      x.beginPath(); x.moveTo(bx - bhw, laneTop); x.lineTo(fx - fhw, laneBot); x.stroke();
-      x.beginPath(); x.moveTo(bx + bhw, laneTop); x.lineTo(fx + fhw, laneBot); x.stroke();
-      if (load > 0.25) hline(x, bx, laneTop, fx, laneBot, hexA(col, a * 0.18), M_HAIR * LBL);
-      x.beginPath(); x.ellipse(bx, laneTop, bhw, bhw * 0.30, 0, 0, Math.PI * 2);
+      x.beginPath(); x.moveTo(far.cx - far.hw, far.y); x.lineTo(near.cx - near.hw, near.y); x.stroke();
+      x.beginPath(); x.moveTo(far.cx + far.hw, far.y); x.lineTo(near.cx + near.hw, near.y); x.stroke();
+      if (load > 0.25) hline(x, far.cx, far.y, near.cx, near.y, hexA(col, a * 0.18), M_HAIR * LBL);
+      /* far mouth ellipse, foreshortened */
+      x.beginPath(); x.ellipse(far.cx, far.y, far.hw, far.hw * 0.26, 0, 0, Math.PI * 2);
       x.strokeStyle = hexA(col, a * (0.30 + 0.30 * load)); x.lineWidth = M_HAIR * 1.3 * LBL; x.stroke();
-      blitGlow(x, col, bx, laneTop, bhw * 1.7, a * (0.12 + 0.20 * load));
+      blitGlow(x, col, far.cx, far.y, far.hw * 1.9, a * (0.12 + 0.20 * load));
 
-      /* 3D signpost at the far mouth, scaled by depth and leaning to the vanishing point */
-      const plateW = Math.max(62, colW * 0.98 * dsc), plateH = 27 * dsc * LBL;
-      const postTop = laneTop - 34 * dsc;
-      const tilt = -((bx - vanishX) / (w * 0.5)) * 0.4;
-      hline(x, bx, postTop + plateH * 0.5, bx, laneTop, hexA(col, a * 0.5), M_HAIR * 1.3 * LBL);
+      /* 3D signpost standing at the far mouth, scaled by depth, leaning to the VP */
+      /* name plate at the near (front) of the lane, a full colW from its neighbours,
+         so labels can never collide (the converged far mouth always did) */
+      const plateW = Math.max(64, colW * 0.9), plateH = 26 * LBL;
+      const py0 = near.y - 12 * LBL - plateH;
+      const tilt = -((fx - VPX) / (w * 0.5)) * 0.2;
+      hline(x, fx, py0 + plateH, fx, near.y - 2 * LBL, hexA(col, a * 0.4), M_HAIR * 1.2 * LBL);
       x.save();
-      x.translate(bx, postTop);
+      x.translate(fx, py0 + plateH * 0.5);
       x.transform(1, 0, tilt, 1, 0, 0);
       const pg = x.createLinearGradient(0, -plateH * 0.5, 0, plateH * 0.5);
-      pg.addColorStop(0, hexA(col, a * 0.24));
-      pg.addColorStop(1, 'rgba(6,9,15,' + (a * 0.84) + ')');
+      pg.addColorStop(0, hexA(col, a * 0.26));
+      pg.addColorStop(1, 'rgba(6,9,15,' + (a * 0.86) + ')');
       x.fillStyle = pg; rrect(x, -plateW * 0.5, -plateH * 0.5, plateW, plateH, 4 * LBL); x.fill();
       x.strokeStyle = hexA(col, a * (load > 0.25 ? 0.82 : 0.36)); x.lineWidth = M_HAIR * 1.4 * LBL;
       rrect(x, -plateW * 0.5, -plateH * 0.5, plateW, plateH, 4 * LBL); x.stroke();
       x.fillStyle = hexA(col, a * (load > 0.25 ? 0.95 : 0.5)); x.fillRect(-plateW * 0.5, -plateH * 0.5 + 2 * LBL, 2.2 * LBL, plateH - 4 * LBL);
       x.textAlign = 'center'; x.textBaseline = 'middle';
-      x.font = fsd(9.5 * dsc + 3, 700); x.fillStyle = hexA(load > 0.25 ? '#ffffff' : col, a * (load > 0.25 ? 0.98 : 0.62));
-      x.fillText(ellip(wk.name, 12), 0, -plateH * 0.16);
-      x.font = fsz(7.5 * dsc + 0.5, 500); x.fillStyle = hexA(col, a * 0.66);
-      x.fillText(wk.calls.length ? (wk.calls.length + ' 调用') : (wk.state || ''), 0, plateH * 0.26);
+      x.font = fsd(cols > 7 ? 9 : 10.5, 700); x.fillStyle = hexA(load > 0.25 ? '#ffffff' : col, a * (load > 0.25 ? 0.98 : 0.62));
+      x.fillText(ellip(wk.name, cols > 7 ? 10 : 13), 0, cols > 7 ? 0 : -plateH * 0.14);
+      if (cols <= 7) {
+        x.font = fsz(7.5, 500); x.fillStyle = hexA(col, a * 0.66);
+        x.fillText(wk.calls.length ? (wk.calls.length + ' 调用') : (wk.state || ''), 0, plateH * 0.28);
+      }
       x.restore();
       x.textAlign = 'left'; x.textBaseline = 'alphabetic';
 
-      /* drops travel DOWN the lane: x lerps back->front, size grows as they near */
+      /* drops slide DOWN the lane along the SAME projection, growing as they near */
       const nD = Math.min(wk.calls.length, Math.max(1, Math.round(6 * P_DROP)));
       for (let ci = 0; ci < nD; ci++) {
         const c = wk.calls[ci];
         const ph = callPhase(c, 26);
-        const cy = laneTop + ph * (laneBot - laneTop);
-        const cxc = bx + (fx - bx) * ph;
-        const halfw = bhw + (fhw - bhw) * ph;
-        const scl = 0.45 + 0.95 * ph;
-        const dx = cxc + Math.sin(((c.at || 0) % 628) / 100) * halfw * 0.42;
-        const r = (2.6 + (c.idx === 0 ? 1.5 : 0) + Math.min(2.0, (c.ms || 0) / 1200)) * scl;
+        const e = ph * ph;                          // ease-in: slow far, fast near (acceleration)
+        const pt = lanePt(fx, fhw, FAR * (1 - e));
+        const scl = 0.30 + 1.22 * e;
+        const dx = pt.cx + Math.sin(((c.at || 0) % 628) / 100) * pt.hw * 0.42;
+        const r = (2.4 + (c.idx === 0 ? 1.6 : 0) + Math.min(2.2, (c.ms || 0) / 1100)) * scl;
         const cc = callCol(col, c);
-        x.fillStyle = hexA(cc, a * 0.10); x.fillRect(dx - r * 0.28, cy - r * 7, r * 0.56, r * 7);
-        x.fillStyle = hexA(cc, a * 0.24); x.fillRect(dx - r * 0.20, cy - r * 3.4, r * 0.40, r * 3.4);
-        blitGlow(x, cc, dx, cy, r * 3.4, a * (0.42 + 0.26 * (c.idx === 0 ? 1 : 0)));
+        const fa = a * (0.42 + 0.58 * e);           // far drops fade into the depth fog
+        x.fillStyle = hexA(cc, fa * 0.10); x.fillRect(dx - r * 0.28, pt.y - r * 7, r * 0.56, r * 7);
+        x.fillStyle = hexA(cc, fa * 0.24); x.fillRect(dx - r * 0.20, pt.y - r * 3.4, r * 0.40, r * 3.4);
+        blitGlow(x, cc, dx, pt.y, r * 3.6, fa * (0.42 + 0.26 * (c.idx === 0 ? 1 : 0)));
         x.beginPath();
-        x.moveTo(dx, cy - r * 2.1);
-        x.quadraticCurveTo(dx + r, cy - r * 0.2, dx, cy + r * 0.9);
-        x.quadraticCurveTo(dx - r, cy - r * 0.2, dx, cy - r * 2.1);
-        x.fillStyle = hexA(cc, a * (c.ok ? 0.95 : 0.55)); x.fill();
+        x.moveTo(dx, pt.y - r * 2.1);
+        x.quadraticCurveTo(dx + r, pt.y - r * 0.2, dx, pt.y + r * 0.9);
+        x.quadraticCurveTo(dx - r, pt.y - r * 0.2, dx, pt.y - r * 2.1);
+        x.fillStyle = hexA(cc, fa * (c.ok ? 0.95 : 0.55)); x.fill();
         if (!c.ok) {
-          x.beginPath(); x.arc(dx, cy, r * 1.9, 0, Math.PI * 2);
+          x.beginPath(); x.arc(dx, pt.y, r * 1.9, 0, Math.PI * 2);
           x.strokeStyle = 'rgba(255,125,138,' + (a * 0.5) + ')'; x.lineWidth = M_HAIR * LBL; x.stroke();
         }
         if (ci === 0 && HF_CFG.labels && ph < 0.6) {
           x.textAlign = 'left'; x.textBaseline = 'top'; x.font = fsz(8.5);
           const _cn = ellip(c.name, 12);
-          labelScrim(x, dx + r + 4 * LBL, cy - 10 * LBL + 9 * LBL, x.measureText(_cn).width, 24 * LBL, Math.min(1, a + 0.1));
+          labelScrim(x, dx + r + 4 * LBL, pt.y - 10 * LBL + 9 * LBL, x.measureText(_cn).width, 24 * LBL, Math.min(1, a + 0.1));
           x.fillStyle = hexA(cc, Math.min(1, a + 0.12));
-          x.fillText(_cn, dx + r + 4 * LBL, cy - 10 * LBL);
+          x.fillText(_cn, dx + r + 4 * LBL, pt.y - 10 * LBL);
           const dl = durLabel(c);
-          if (dl) { x.font = fsz(7.5, 500); x.fillStyle = 'rgba(190,198,210,' + (a * 0.7) + ')'; x.fillText(dl, dx + r + 4 * LBL, cy); }
+          if (dl) { x.font = fsz(7.5, 500); x.fillStyle = 'rgba(190,198,210,' + (a * 0.7) + ')'; x.fillText(dl, dx + r + 4 * LBL, pt.y); }
         }
       }
 
-      /* landing pool at the front of the lane, ripples on the real newest call */
-      const refl = x.createLinearGradient(0, laneBot, 0, laneBot + 34 * dsc);
+      /* landing pool sits exactly on the near baseline, aligned with the floor */
+      const refl = x.createLinearGradient(0, near.y, 0, near.y + 34 * dsc);
       refl.addColorStop(0, hexA(col, a * (0.18 + 0.16 * load)));
       refl.addColorStop(1, hexA(col, 0));
-      x.fillStyle = refl; x.fillRect(fx - fhw, laneBot - 2 * LBL, fhw * 2, 34 * dsc);
-      x.beginPath(); x.ellipse(fx, laneBot, fhw, fhw * 0.16, 0, 0, Math.PI * 2);
+      x.fillStyle = refl; x.fillRect(fx - fhw, near.y - 2 * LBL, fhw * 2, 34 * dsc);
+      x.beginPath(); x.ellipse(fx, near.y, fhw, fhw * 0.16, 0, 0, Math.PI * 2);
       x.strokeStyle = hexA(col, a * (0.28 + 0.26 * load)); x.lineWidth = M_HAIR * 1.3 * LBL; x.stroke();
       const fresh = wk.calls[0];
       if (fresh && P_RIP > 0 && !HF_CFG.quiet && (fresh.age || 99) < 6) {
@@ -2678,11 +2685,11 @@ function ingest(st) {
         const rN = Math.max(1, Math.round(3 * P_RIP));
         for (let r2 = 0; r2 < rN; r2++) {
           x.beginPath();
-          x.ellipse(fx, laneBot, fhw * (0.4 + r2 * 0.5 * (1 - k2)), (2.2 + r2 * 3.2) * (1 - k2), 0, 0, Math.PI * 2);
+          x.ellipse(fx, near.y, fhw * (0.4 + r2 * 0.5 * (1 - k2)), (2.2 + r2 * 3.2) * (1 - k2), 0, 0, Math.PI * 2);
           x.strokeStyle = hexA(callCol(col, fresh), a * (0.46 * k2 * (1 - r2 / (rN + 1)))); x.lineWidth = M_HAIR * LBL; x.stroke();
         }
       }
-      if (flash > 0) blitGlow(x, col, fx, laneBot, fhw * 1.9, flash * 0.55 * a);
+      if (flash > 0) blitGlow(x, col, fx, near.y, fhw * 1.9, flash * 0.55 * a);
     });
 
     x.textAlign = 'right'; x.font = fsz(9, 500); x.fillStyle = '#98a1af';
