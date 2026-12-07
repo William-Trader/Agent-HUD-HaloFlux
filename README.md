@@ -2,7 +2,7 @@
 
 **中文** | [English](README.en.md)
 
-![Version](https://img.shields.io/github/v/tag/ACyCar1o/dsh-hud-haloflux?label=version&color=blue)
+![Version](https://img.shields.io/badge/version-0.1-blue)
 ![Node](https://img.shields.io/badge/node-%E2%89%A522-339933)
 ![License](https://img.shields.io/badge/license-PolyForm%20NC%20%2B%20MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4)
@@ -18,6 +18,9 @@ Claude Code、Kimi、Copilot、Grok、ZCode、Pi 等进入同一个 worker 池�
 
 > ⚠️ HALOFLUX 采用 **PolyForm Noncommercial** 许可：**仅限个人非商业使用**，详见 [NOTICE.md](NOTICE.md)。
 > 署名默认不在画面上显示（`bridge.js` 的 `SHOW_CREDIT = true` 可重新打开）；完整版权信息见 `NOTICE.md` / `LICENSE`。
+
+> **来源与鸣谢**：本仓库基于 **[dsh-hud-haloflux](https://github.com/ACyCar1o/dsh-hud-haloflux)**（作者 **竹子Away / ACyCar1o**）与视觉原作 **[HALOFLUX](https://github.com/Ryder191/haloflux)**（作者 **Ryder191**）整理转发，**非原创**。
+> 许可沿用原项目、未作任何变更：`dsh-hud/` 为 MIT（`LICENSE-MIT`），`haloflux/` 为 PolyForm Noncommercial 1.0.0（`LICENSE`）；原项目署名与 `NOTICE.md` 完整保留。
 
 ![整体画面](docs/screenshots/overview-3.png)
 
@@ -191,6 +194,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File dsh-hud\install-codex-hooks.
 ## 作者与致谢
 
 - **项目作者**：**竹子Away（ACyCar1o）** · [B 站主页](https://space.bilibili.com/8124574) · [GitHub](https://github.com/ACyCar1o)
+- **基座项目**：**[dsh-hud-haloflux](https://github.com/ACyCar1o/dsh-hud-haloflux)** by **竹子Away（ACyCar1o）** —— 本仓库的 HUD 移植与接入脚本来自该项目，本仓库仅作转发整理，许可与署名沿用原文
 - **视觉原作**：**HALOFLUX** by **Ryder191**（`RYDER CODE / Ms MAIKEBAIs CAT`，B 站：**麦克白夫人的猫**）
   - [GitHub 仓库](https://github.com/Ryder191/haloflux) · [B 站主页](https://space.bilibili.com/485939159) · [原作演示视频（B 站）](https://www.bilibili.com/video/BV1dhn163E2V)
 - 感谢在 HALOFLUX 之上做 DSH 移植与 HUD 探索的社区项目（见文末 [相关项目](#相关项目)）

@@ -3,6 +3,13 @@
 > 本文件不是许可证正文；完整条款以 [LICENSE](LICENSE)（HALOFLUX, PolyForm Noncommercial 1.0.0）与
 > [LICENSE-MIT](LICENSE-MIT)（本项目脚本）为准。
 
+## 零、本仓库来源
+
+- 本仓库（`William-Trader/Agent-HUD-HaloFlux`）是对外**转发/整理**，**不是原创项目**。
+- **基座项目**：**dsh-hud-haloflux** by **竹子Away（ACyCar1o）** — https://github.com/ACyCar1o/dsh-hud-haloflux
+- **视觉原作**：**HALOFLUX** by **Ryder191**（RYDER CODE / Ms MAIKEBAIs CAT）— https://github.com/Ryder191/haloflux
+- **许可完全沿用原项目，未作任何变更**：`dsh-hud/` 为 MIT（`LICENSE-MIT`），`haloflux/` 为 PolyForm Noncommercial 1.0.0（`LICENSE`）；原作者署名、Required Notice 与本文件全部保留。
+
 ## 一、本项目
 
 - **作者**：**竹子Away（ACyCar1o）** · [B 站主页](https://space.bilibili.com/8124574) · [GitHub](https://github.com/ACyCar1o)

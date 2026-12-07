@@ -2,7 +2,7 @@
 
 [中文](README.md) | **English**
 
-![Version](https://img.shields.io/github/v/tag/ACyCar1o/dsh-hud-haloflux?label=version&color=blue)
+![Version](https://img.shields.io/badge/version-0.1-blue)
 ![Node](https://img.shields.io/badge/node-%E2%89%A522-339933)
 ![License](https://img.shields.io/badge/license-PolyForm%20NC%20%2B%20MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4)
@@ -16,6 +16,9 @@ same frame, then the whole page is mounted as a **Lively Wallpaper** desktop wal
 
 > ⚠️ HALOFLUX is licensed under **PolyForm Noncommercial** — **personal, non-commercial use only**.
 > Details in [NOTICE.md](NOTICE.md). The on-screen credit is hidden by default; set `SHOW_CREDIT = true` in `bridge.js` to show it again.
+
+> **Source & credits**: this repository is a re-publication of **[dsh-hud-haloflux](https://github.com/ACyCar1o/dsh-hud-haloflux)** by **竹子Away (ACyCar1o)** plus the visual engine **[HALOFLUX](https://github.com/Ryder191/haloflux)** by **Ryder191**. It is **not original work**.
+> Licensing is carried over unchanged from the upstream projects: `dsh-hud/` is MIT (`LICENSE-MIT`), `haloflux/` is PolyForm Noncommercial 1.0.0 (`LICENSE`). Upstream credits and `NOTICE.md` are kept intact.
 
 ![Overview](docs/screenshots/overview-3.png)
 

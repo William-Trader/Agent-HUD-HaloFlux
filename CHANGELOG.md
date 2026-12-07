@@ -1,10 +1,20 @@
 # 更新日志（CHANGELOG）
 
-当前版本：**v1.30.6**（2026-11-18）
-仓库：<https://github.com/ACyCar1o/dsh-hud-haloflux>
+当前版本：**v0.1**（2026-12-07）
+基座项目：<https://github.com/ACyCar1o/dsh-hud-haloflux>
+本仓库：<https://github.com/William-Trader/Agent-HUD-HaloFlux>
 
 > 版本号以仓库根目录 [`VERSION`](VERSION) 为准。
 > 升级方式：`git pull` 后重启后台（`dsh-hud\stack.ps1`），或直接覆盖解压 `DSH-HUD-portable.zip`。
+
+---
+
+## v0.1 — 转发整理首发（2026-12-07）
+
+- 基于 **dsh-hud-haloflux**（竹子Away / ACyCar1o）与视觉原作 **HALOFLUX**（Ryder191）整理转发，非原创。
+- 版本号重置为 `0.1`；未经明确要求不递增版本。
+- 补充「来源与鸣谢」：README 中英双语 + `NOTICE.md` 新增来源章节；许可完全沿用原项目（`dsh-hud/` MIT，`haloflux/` PolyForm NC 1.0.0）。
+- 以下为基座项目历史版本（保留原样，便于追溯）。
 
 ---
 
