@@ -882,7 +882,7 @@ function ingest(st) {
     { id: 'aurora', name: '极光 AURORA' },
   ];
   const HF_CFG = (function () {
-    const d = { accent: '#8fe3ff', density: 1, labels: true, perf: 'balanced', glow: 0.6, quiet: false };
+    const d = { accent: '#8fe3ff', density: 1, labels: true, perf: 'balanced', glow: 0.6, quiet: false, colorMode: 'cat' };
     /* first run: pick a tier that matches the machine instead of assuming a GPU */
     try {
       const hw = navigator.hardwareConcurrency || 8;
@@ -1005,7 +1005,7 @@ function ingest(st) {
     const s = HF_ST[HF_MODE] || {};
     let out = '';
     for (let i = 0; i < m.length; i++) out += (s[m[i].k] == null ? m[i].d : s[m[i].k]) + ',';
-    return out + '|' + pv('bloom') + pv('vignette') + pv('grain') + pv('scan');
+    return out + '|' + pv('bloom') + pv('vignette') + pv('grain') + pv('scan') + '|' + (HF_CFG.colorMode || 'cat') + '|' + (HF_CFG.accent || '');
   }
   function applyPreset(i) {
     const list = STY_PRESETS[HF_MODE] || [];
@@ -1556,7 +1556,7 @@ function ingest(st) {
       out.push({
         wk: wk, i: i, n: n, focus: focus, X: P.x, Y: P.y, k: P.k, z: p.z,
         calls: wk.calls, load: wk.load, dormant: !!wk.dormant, seed: hashStr(wk.id),
-        color: wk.color || HF_CFG.accent, flash: flashOf(wk.id),
+        color: agentCol(wk), col: actCol(wk), flash: flashOf(wk.id),
         live: !!(now.focus && now.focus.id === wk.id && now.liveTool)
       });
     }
@@ -1572,21 +1572,78 @@ function ingest(st) {
     if (!c.ms) return '';
     return c.ms >= 1000 ? (c.ms / 1000).toFixed(1) + 's' : Math.round(c.ms) + 'ms';
   }
-  /* shared furniture: every style ends with the same real-data panels */
-  function modeFurniture(x, w, box, now, kicker, cn, platePos) {
-    const pw = Math.min(420, w * 0.30), ph = 96 * LBL;
-    const px = platePos === 'center' ? (w - pw) / 2 : Math.max(24, Math.min(w - pw - 24, 30));
-    const py = platePos === 'center' ? box.y + 4 : box.bot - ph - 14;
-    taskPlate(x, px, py, pw, ph, now, HF_CFG.accent, platePos === 'center' ? 17 : 18);
-    const railW = Math.min(360, w * 0.24), rx0 = w - railW - 30;
-    agentRail(x, rx0, box.y + 4, railW, now.workers, Math.max(21 * LBL, Math.min(34 * LBL, (box.h - 120) / Math.max(1, now.workers.length))));
-    sciFrame(x, box, HF_CFG.accent);
-    statStrip(x, Math.max(30, w - 620), 44, 590, now, HF_CFG.accent);
-    head(x, w, kicker, cn, now.liveCount + ' 活跃 · ' + ellip(now.title, 24));
+  /* ============================================================
+     COLOUR + LIVE-TIMING PLUMBING (shared by every style)
+     ============================================================ */
+  /* colourMode: 'cat' = tool-category colours (default), 'agent' = the agent's own
+     identity colour everywhere, 'accent' = one unified accent colour everywhere.
+     All three are honoured by all six styles, so the accent picker is never a dead knob. */
+  function agentCol(wk) {
+    const m = HF_CFG.colorMode || 'cat';
+    if (m === 'accent') return HF_CFG.accent;
+    return (wk && wk.color) || HF_CFG.accent;
   }
+  function callCol(ownerColor, c) {
+    const m = HF_CFG.colorMode || 'cat';
+    if (m === 'accent') return HF_CFG.accent;
+    if (m === 'agent') return ownerColor || HF_CFG.accent;
+    return (c && c.cat && c.cat.color) || HF_CFG.accent;
+  }
+  /* elapsed seconds of the tool that is running right now, measured locally from the
+     moment that tool first appeared — real feedback, not a decorative stopwatch */
+  const LIVE_SINCE = new Map();
+  function liveElapsed(now) {
+    if (!now.liveTool || !now.focus) { LIVE_SINCE.clear(); return 0; }
+    const key = now.focus.id + '|' + now.toolName;
+    const t = performance.now();
+    if (!LIVE_SINCE.has(key)) { LIVE_SINCE.clear(); LIVE_SINCE.set(key, t); }
+    return (t - LIVE_SINCE.get(key)) / 1000;
+  }
+  /* eased activity: gives every style the same continuous, FLOW-like response
+     instead of snapping between idle and busy */
+  let AC_SMOOTH = 0, RATE_SMOOTH = 0;
+  function acSmooth(now) {
+    const tgt = now.busy ? 1 : Math.min(1, (now.rate || 0) / 8);
+    AC_SMOOTH += (tgt - AC_SMOOTH) * 0.09;
+    RATE_SMOOTH += ((now.rate || 0) - RATE_SMOOTH) * 0.12;
+    return AC_SMOOTH;
+  }
+  function fmtElapsed(s) {
+    if (!(s > 0)) return '';
+    return s >= 60 ? Math.floor(s / 60) + 'm' + String(Math.round(s % 60)).padStart(2, '0') + 's' : s.toFixed(1) + 's';
+  }
+  /* shared readout data: every style shows the same facts, only the shape differs */
+  function readoutData(now) {
+    const el = liveElapsed(now);
+    const ac = acSmooth(now);
+    const tool = now.toolName || (now.busy ? now.phase : '');
+    const label = now.liveTool ? '正在执行' : (now.newest ? '最近调用' : '待命');
+    return {
+      tool: tool, args: now.toolArgs || '', label: label, phase: now.phase,
+      elapsed: el, elapsedTxt: fmtElapsed(el), ac: ac, rate: RATE_SMOOTH,
+      agent: now.agentName || 'LOCAL', color: now.agentColor || HF_CFG.accent,
+      title: now.title || '', turn: now.turn || 0, step: now.step || 0,
+      tools: now.tools || 0, calls: now.calls.length, busy: now.busy,
+      prog: Math.min(1, el / 45), sweep: (performance.now() / 1000)
+    };
+  }
+  /* thin glass plate used by several readouts; deliberately not the old shared box */
+  function glassSlab(x, px, py, pw, ph, accent, a) {
+    const g = x.createLinearGradient(0, py, 0, py + ph);
+    g.addColorStop(0, 'rgba(14,18,26,' + (0.90 * a) + ')');
+    g.addColorStop(1, 'rgba(5,7,12,' + (0.94 * a) + ')');
+    x.fillStyle = g; rrect(x, px, py, pw, ph, 8 * LBL); x.fill();
+    const hl = x.createLinearGradient(px, py, px + pw, py);
+    hl.addColorStop(0, hexA(accent, 0)); hl.addColorStop(0.4, hexA(accent, 0.6 * a)); hl.addColorStop(1, hexA(accent, 0));
+    x.fillStyle = hl; x.fillRect(px + 8 * LBL, py + 0.4, pw - 16 * LBL, 1);
+    x.strokeStyle = hexA(accent, 0.22 * a); x.lineWidth = M_HAIR * LBL;
+    rrect(x, px, py, pw, ph, 8 * LBL); x.stroke();
+  }
+
   /* 4-point diffraction spike: reads as a star, not as a node in a graph */
   function starSpike(x, px, py, r, col, a) {
-    x.strokeStyle = hexA(col, a * 0.55); x.lineWidth = M_HAIR;
+    if (!(r > 0)) return;
+    x.strokeStyle = hexA(col, a * 0.55); x.lineWidth = M_HAIR * LBL;
     x.beginPath();
     x.moveTo(px - r, py); x.lineTo(px + r, py);
     x.moveTo(px, py - r); x.lineTo(px, py + r);
@@ -1594,6 +1651,7 @@ function ingest(st) {
   }
   /* load gauge: a real ring for a real number, so brightness/size read as data */
   function loadArc(x, cx2, cy2, r, load, col, a, lw) {
+    if (!(r > 0)) return;
     x.beginPath(); x.arc(cx2, cy2, r, 0, Math.PI * 2);
     x.strokeStyle = hexA(col, a * 0.14); x.lineWidth = lw * 0.7; x.stroke();
     if (load > 0.01) {
@@ -1605,7 +1663,352 @@ function ingest(st) {
   /* small dark plate behind a floating label so it never fights the scene */
   function labelScrim(x, tx, ty, tw, th, a) {
     x.fillStyle = 'rgba(4,6,12,' + (a * 0.58) + ')';
-    x.fillRect(tx - 4 * LBL, ty - th * 0.72, tw + 8 * LBL, th);
+    x.fillRect(tx - 4 * LBL, ty - th * 0.72, Math.max(4, tw + 8 * LBL), th);
+  }
+  /* colour helpers: activation tinting so dormant agents read as grey */
+  function hex2rgb(h) {
+    const s = String(h || '#8d939c').replace('#', '');
+    const n = (s.length === 3 ? s.split('').map(function (c) { return c + c; }).join('') : s).padEnd(6, '0').slice(0, 6);
+    return [parseInt(n.slice(0, 2), 16), parseInt(n.slice(2, 4), 16), parseInt(n.slice(4, 6), 16)];
+  }
+  function mixHex(c1, c2, t) {
+    const A = hex2rgb(c1), B = hex2rgb(c2);
+    const k = Math.max(0, Math.min(1, t));
+    return '#' + [0, 1, 2].map(function (i) {
+      return Math.round(A[i] + (B[i] - A[i]) * k).toString(16).padStart(2, '0');
+    }).join('');
+  }
+  /* a dormant / never-seen agent is desaturated: activation is visible at a glance */
+  function actCol(wk) {
+    const base = agentCol(wk);
+    if (wk && wk.dormant) return mixHex(base, '#5b6472', 0.78);
+    return base;
+  }
+  /* ============================================================
+     READOUT 1 · NEBULA — 星表拨盘：外环事件速率、内环实时耗时扫描、
+     中心相位；右侧红移条显示真实耗时分布。
+     ============================================================ */
+  function readoutNebula(x, w, h, box, now) {
+    const d = readoutData(now);
+    const R = 46 * LBL, cx = 30 + R + 8 * LBL, cy = box.bot - R - 20 * LBL;
+    const accent = HF_CFG.accent;
+    /* dial body */
+    blitGlow(x, accent, cx, cy, R * 2.1, 0.16 + 0.16 * d.ac);
+    x.beginPath(); x.arc(cx, cy, R, 0, Math.PI * 2);
+    x.fillStyle = 'rgba(5,7,13,.82)'; x.fill();
+    x.strokeStyle = hexA(accent, 0.30); x.lineWidth = M_HAIR * 1.4 * LBL; x.stroke();
+    /* outer ring: real event rate (0..20) */
+    const rateFrac = Math.max(0.02, Math.min(1, d.rate / 20));
+    x.beginPath(); x.arc(cx, cy, R * 0.94, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * rateFrac);
+    x.strokeStyle = hexA(accent, 0.85); x.lineWidth = 2.6 * LBL; x.stroke();
+    /* inner ring: elapsed sweep of the running tool */
+    if (d.busy) {
+      const sw = -Math.PI / 2 + (d.sweep * 1.6) % (Math.PI * 2);
+      x.beginPath(); x.arc(cx, cy, R * 0.72, sw, sw + 0.9 + 0.5 * d.ac);
+      x.strokeStyle = 'rgba(255,255,255,.85)'; x.lineWidth = 2.2 * LBL; x.stroke();
+      x.beginPath(); x.arc(cx, cy, R * 0.72, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, d.prog));
+      x.strokeStyle = hexA(d.color, 0.55); x.lineWidth = 1.4 * LBL; x.stroke();
+    }
+    /* ticks: one per real tool call, up to 24 */
+    const ticks = Math.min(24, d.calls);
+    for (let i = 0; i < ticks; i++) {
+      const a2 = -Math.PI / 2 + (i / Math.max(1, ticks)) * Math.PI * 2;
+      const c = now.calls[i];
+      x.beginPath();
+      x.moveTo(cx + Math.cos(a2) * R * 0.84, cy + Math.sin(a2) * R * 0.84);
+      x.lineTo(cx + Math.cos(a2) * R * 0.90, cy + Math.sin(a2) * R * 0.90);
+      x.strokeStyle = hexA(callCol(d.color, c), c && c.ok === false ? 0.95 : 0.55);
+      x.lineWidth = (c && c.idx === 0 ? 2.2 : 1.2) * LBL; x.stroke();
+    }
+    /* hub */
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.font = fsd(13, 700); x.fillStyle = d.busy ? '#ffffff' : 'rgba(226,232,242,.86)';
+    x.fillText(d.busy ? d.phase : (d.calls ? '收束' : '待命'), cx, cy - 5 * LBL);
+    x.font = fsz(8, 500); x.fillStyle = hexA(accent, 0.9);
+    x.fillText(d.elapsedTxt || (d.rate ? d.rate.toFixed(1) + '/s' : '—'), cx, cy + 10 * LBL);
+    x.textAlign = 'left'; x.textBaseline = 'alphabetic';
+
+    /* readout slab to the right of the dial */
+    const sx = cx + R + 16 * LBL, sw2 = Math.min(430, w * 0.26), sh = 74 * LBL, sy = cy - sh / 2;
+    glassSlab(x, sx, sy, sw2, sh, accent, 1);
+    x.textBaseline = 'top';
+    x.font = fsz(8, 600); x.fillStyle = hexA(accent, 0.85);
+    x.fillText(d.label + ' · ' + ellip(d.agent, 12), sx + 12 * LBL, sy + 9 * LBL);
+    x.font = fsd(16, 700); x.fillStyle = '#ffffff';
+    x.fillText(ellip(d.tool || '—', 22), sx + 12 * LBL, sy + 22 * LBL);
+    x.font = fsz(9, 500); x.fillStyle = 'rgba(178,186,198,.88)';
+    x.fillText(ellip(d.args || ('T' + d.turn + ' · S' + d.step + ' · ' + d.tools + ' 工具'), 40), sx + 12 * LBL, sy + 45 * LBL);
+    /* duration bar: average of the real call durations */
+    const durs = now.calls.filter(function (c) { return c.ms > 0; }).map(function (c) { return c.ms; });
+    const avg = durs.length ? durs.reduce(function (a2, b2) { return a2 + b2; }, 0) / durs.length : 0;
+    const maxd = durs.length ? Math.max.apply(null, durs) : 0;
+    const bw = sw2 - 24 * LBL;
+    x.fillStyle = 'rgba(255,255,255,.10)'; x.fillRect(sx + 12 * LBL, sy + sh - 12 * LBL, bw, 3 * LBL);
+    if (maxd > 0) {
+      x.fillStyle = hexA(accent, 0.9);
+      x.fillRect(sx + 12 * LBL, sy + sh - 12 * LBL, bw * Math.min(1, avg / maxd), 3 * LBL);
+    }
+    x.textBaseline = 'alphabetic';
+  }
+
+  /* ============================================================
+     READOUT 2 · ORBIT — 轨道仪：三层同心弧（回合/耗时/速率），
+     一颗彗星沿弧扫过，工具名沿切线引出。
+     ============================================================ */
+  function readoutOrbit(x, w, h, box, now) {
+    const d = readoutData(now);
+    const accent = HF_CFG.accent;
+    const R = 40 * LBL;
+    const cx = w * 0.5, cy = box.bot - R - 22 * LBL;
+    blitGlow(x, d.color, cx, cy, R * 1.5, 0.20 + 0.22 * d.ac);
+    /* three concentric gauges, each a real number */
+    const rings = [
+      { r: 1.00, frac: Math.min(1, d.step / 40), col: accent, lw: 2.4, lab: 'STEP ' + d.step },
+      { r: 0.78, frac: Math.min(1, d.prog), col: d.color, lw: 2.4, lab: d.elapsedTxt || 'ELAPSED' },
+      { r: 0.56, frac: Math.min(1, d.rate / 20), col: '#8fe3ff', lw: 2.0, lab: 'RATE ' + (d.rate || 0).toFixed(0) }
+    ];
+    rings.forEach(function (rg) {
+      const rr = R * rg.r;
+      x.beginPath(); x.arc(cx, cy, rr, 0, Math.PI * 2);
+      x.strokeStyle = 'rgba(255,255,255,.09)'; x.lineWidth = rg.lw * LBL * 0.7; x.stroke();
+      if (rg.frac > 0.005) {
+        x.beginPath(); x.arc(cx, cy, rr, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * rg.frac);
+        x.strokeStyle = hexA(rg.col, 0.92); x.lineWidth = rg.lw * LBL; x.stroke();
+      }
+    });
+    /* comet sweeping the outer ring while a tool runs */
+    if (d.busy && !HF_CFG.quiet) {
+      const a2 = -Math.PI / 2 + (d.sweep * 1.9) % (Math.PI * 2);
+      const px2 = cx + Math.cos(a2) * R, py2 = cy + Math.sin(a2) * R;
+      for (let q = 1; q <= 6; q++) {
+        const aa = a2 - q * 0.09;
+        x.beginPath(); x.arc(cx + Math.cos(aa) * R, cy + Math.sin(aa) * R, Math.max(0.4, 2.4 * LBL * (1 - q / 7)), 0, Math.PI * 2);
+        x.fillStyle = 'rgba(255,255,255,' + (0.5 * (1 - q / 7)) + ')'; x.fill();
+      }
+      blitGlow(x, '#ffffff', px2, py2, 12 * LBL, 0.6);
+    }
+    /* hub: the star of the current system */
+    starSpike(x, cx, cy, R * 0.34 * (0.7 + 0.5 * d.ac), '#ffffff', 0.6);
+    x.beginPath(); x.arc(cx, cy, (3.4 + 2.6 * d.ac) * LBL, 0, Math.PI * 2);
+    x.fillStyle = '#ffffff'; x.fill();
+
+    /* leader line out to a real glass slab, so the readout never floats on the rings */
+    const la = -Math.PI * 0.78;
+    const lx0 = cx + Math.cos(la) * R * 1.02, ly0 = cy + Math.sin(la) * R * 1.02;
+    const pw2 = Math.min(380, w * 0.22), ph2 = 62 * LBL;
+    const px2 = Math.max(24, cx - R * 2.1 - pw2), py2 = Math.max(box.y + 6, cy - R * 1.5 - ph2 * 0.5);
+    hline(x, lx0, ly0, px2 + pw2, py2 + ph2 * 0.5, hexA(accent, 0.42), M_HAIR * 1.2 * LBL);
+    glassSlab(x, px2, py2, pw2, ph2, accent, 1);
+    x.fillStyle = hexA(d.color, 0.95); x.fillRect(px2, py2 + 9 * LBL, 2.2 * LBL, ph2 - 18 * LBL);
+    x.textAlign = 'left'; x.textBaseline = 'top';
+    x.font = fsz(8, 600); x.fillStyle = hexA(accent, 0.92);
+    x.fillText(d.label + ' · ' + ellip(d.agent, 12), px2 + 11 * LBL, py2 + 8 * LBL);
+    x.font = fsd(16, 700); x.fillStyle = '#ffffff';
+    x.fillText(ellip(d.tool || '—', 20), px2 + 11 * LBL, py2 + 21 * LBL);
+    x.font = fsz(8.5, 500); x.fillStyle = 'rgba(180,188,200,.88)';
+    x.fillText(ellip(d.args || ('T' + d.turn + ' · S' + d.step + ' · 调用 ' + d.calls), 34), px2 + 11 * LBL, py2 + 42 * LBL);
+    if (d.elapsedTxt) {
+      x.textAlign = 'right'; x.font = fsd(12, 700); x.fillStyle = hexA(accent, 0.95);
+      x.fillText(d.elapsedTxt, px2 + pw2 - 11 * LBL, py2 + 8 * LBL);
+    }
+    x.textAlign = 'left'; x.textBaseline = 'alphabetic';
+    /* right-hand mirror: ring legends */
+    rings.forEach(function (rg, i) {
+      const yy = cy - R * 0.6 + i * 15 * LBL;
+      x.fillStyle = hexA(rg.col, 0.95); x.fillRect(cx + R * 1.5, yy, 9 * LBL, 2.4 * LBL);
+      x.font = fsz(8, 500); x.fillStyle = 'rgba(186,194,206,.85)';
+      x.fillText(rg.lab, cx + R * 1.5 + 14 * LBL, yy + 3 * LBL);
+    });
+    /* the running system gets an explicit focus marker */
+    if (now.focus) {
+      x.textAlign = 'center'; x.font = fsz(8, 600); x.fillStyle = hexA(accent, 0.85);
+      x.fillText('当前焦点', cx, cy + R * 1.32);
+      x.textAlign = 'left';
+    }
+  }
+
+  /* ============================================================
+     READOUT 3 · SYNAPSE — 读数挂在「正在执行的那个神经元」上：
+     从胞体引出一条轴突支线到终末读数牌，牌上是流式同款的
+     工具名/参数/耗时提取，只是换成了突触Raster 的展示方式。
+     ============================================================ */
+  function readoutSynapse(x, w, h, box, now, cl) {
+    const d = readoutData(now);
+    const accent = HF_CFG.accent;
+    /* anchor on the neuron that is actually running the task */
+    let host = null;
+    if (cl && cl.length) {
+      for (let i = 0; i < cl.length; i++) if (cl[i].focus) { host = cl[i]; break; }
+      if (!host) host = cl[cl.length - 1];
+    }
+    const pw = Math.min(400, w * 0.26), ph = 86 * LBL;
+    let px, py, ax, ay;
+    if (host) {
+      const right = host.X < w * 0.6;
+      px = right ? host.X + 96 * LBL : host.X - 96 * LBL - pw;
+      py = Math.max(box.y + 8, Math.min(box.bot - ph - 8, host.Y - ph * 0.4));
+      ax = host.X; ay = host.Y;
+    } else { px = 30; py = box.bot - ph - 14; ax = px; ay = py; }
+    px = Math.max(20, Math.min(w - pw - 380, px));
+
+    /* axon branch from the soma to the plaque, with travelling spikes */
+    const ex = px < ax ? px + pw : px;
+    hline(x, ax, ay, ex, py + ph * 0.5, hexA(d.color, 0.34), M_HAIR * 1.6 * LBL);
+    if (d.busy && !HF_CFG.quiet) {
+      for (let q = 0; q < 3; q++) {
+        const t2 = ((d.sweep * 0.9 + q / 3) % 1);
+        const sx2 = ax + (ex - ax) * t2, sy2 = ay + (py + ph * 0.5 - ay) * t2;
+        blitGlow(x, '#dff0ff', sx2, sy2, 11 * LBL, 0.55);
+        x.beginPath(); x.arc(sx2, sy2, 1.9 * LBL, 0, Math.PI * 2);
+        x.fillStyle = 'rgba(255,255,255,.95)'; x.fill();
+      }
+    }
+    /* the plaque */
+    glassSlab(x, px, py, pw, ph, d.color, 1);
+    x.fillStyle = hexA(d.color, 0.9); x.fillRect(px, py + 10 * LBL, 2.2 * LBL, ph - 20 * LBL);
+    x.textBaseline = 'top'; x.textAlign = 'left';
+    x.font = fsz(8, 600); x.fillStyle = hexA(d.color, 0.95);
+    x.fillText(d.label + ' · ' + ellip(d.agent, 14), px + 12 * LBL, py + 9 * LBL);
+    x.font = fsd(16, 700); x.fillStyle = '#ffffff';
+    x.fillText(ellip(d.tool || '—', 20), px + 12 * LBL, py + 22 * LBL);
+    x.font = fsz(8.5, 500); x.fillStyle = 'rgba(178,186,198,.88)';
+    x.fillText(ellip(d.args || d.title || '', 34), px + 12 * LBL, py + 44 * LBL);
+    /* raster: the last real calls as ticks, height = duration, red = failed */
+    const rx0 = px + 12 * LBL, ry0 = py + ph - 20 * LBL, rw = pw - 24 * LBL;
+    x.fillStyle = 'rgba(255,255,255,.08)'; x.fillRect(rx0, ry0 + 8 * LBL, rw, M_HAIR * LBL);
+    const n = Math.min(18, now.calls.length);
+    const maxms = Math.max(1, now.calls.slice(0, n).reduce(function (m, c) { return Math.max(m, c.ms || 0); }, 1));
+    for (let i = 0; i < n; i++) {
+      const c = now.calls[i];
+      const bx = rx0 + (i / Math.max(1, n)) * rw;
+      const bh = Math.max(2 * LBL, (c.ms || 0) / maxms * 12 * LBL);
+      x.fillStyle = hexA(callCol(d.color, c), c.ok === false ? 0.95 : 0.72);
+      x.fillRect(bx, ry0 + 8 * LBL - bh, Math.max(1.4 * LBL, rw / n * 0.5), bh);
+    }
+    x.font = fsz(7.5, 500); x.fillStyle = 'rgba(150,158,170,.8)';
+    x.fillText('最近 ' + n + ' 次调用 · 柱高＝真实耗时', rx0, ry0 + 12 * LBL);
+    if (d.elapsedTxt) {
+      x.textAlign = 'right'; x.font = fsd(12, 700); x.fillStyle = hexA(accent, 0.95);
+      x.fillText(d.elapsedTxt, px + pw - 12 * LBL, py + 9 * LBL);
+      x.textAlign = 'left';
+    }
+    x.textBaseline = 'alphabetic';
+  }
+
+  /* ============================================================
+     READOUT 4 · CASCADE — 水尺：竖直量水柱，水位＝当前工具已耗时，
+     刻度是真实调用，水面标签跟着水位走，底部按真实调用起涟漪。
+     ============================================================ */
+  function readoutCascade(x, w, h, box, now) {
+    const d = readoutData(now);
+    const accent = HF_CFG.accent;
+    const gw = 34 * LBL, gh = Math.min(box.h * 0.62, 420 * LBL);
+    const gx = 34, gy = box.bot - gh - 46 * LBL;
+    /* gauge body */
+    x.fillStyle = 'rgba(6,9,15,.80)'; rrect(x, gx, gy, gw, gh, 5 * LBL); x.fill();
+    x.strokeStyle = hexA(accent, 0.30); x.lineWidth = M_HAIR * 1.3 * LBL; rrect(x, gx, gy, gw, gh, 5 * LBL); x.stroke();
+    /* water level = elapsed of the running tool (0..45 s full scale) */
+    const frac = d.busy ? Math.max(0.03, Math.min(1, d.prog)) : Math.max(0.02, Math.min(1, d.rate / 20));
+    const wh = gh * frac;
+    const wg = x.createLinearGradient(0, gy + gh - wh, 0, gy + gh);
+    wg.addColorStop(0, hexA(accent, 0.55));
+    wg.addColorStop(1, hexA(accent, 0.16));
+    x.fillStyle = wg; x.fillRect(gx + 2 * LBL, gy + gh - wh, gw - 4 * LBL, wh);
+    /* meniscus + travelling highlight */
+    x.fillStyle = hexA('#ffffff', 0.75); x.fillRect(gx + 2 * LBL, gy + gh - wh, gw - 4 * LBL, 1.4 * LBL);
+    if (d.busy && !HF_CFG.quiet) {
+      const yy = gy + gh - wh + ((d.sweep * 26) % Math.max(8, wh));
+      x.fillStyle = hexA('#ffffff', 0.16); x.fillRect(gx + 2 * LBL, yy, gw - 4 * LBL, 2 * LBL);
+    }
+    /* graduations: one tick per real call, length by duration */
+    const n = Math.min(14, now.calls.length);
+    const maxms = Math.max(1, now.calls.slice(0, n).reduce(function (m, c) { return Math.max(m, c.ms || 0); }, 1));
+    for (let i = 0; i < n; i++) {
+      const c = now.calls[i];
+      const ty = gy + gh - 6 * LBL - (i / Math.max(1, n)) * (gh - 14 * LBL);
+      const tl = (5 + 13 * ((c.ms || 0) / maxms)) * LBL;
+      x.fillStyle = hexA(callCol(d.color, c), c.ok === false ? 0.95 : 0.6);
+      x.fillRect(gx + gw - tl, ty, tl, Math.max(1.2, 1.6 * LBL));
+    }
+    /* floating tag rides the water line */
+    const tw = Math.min(360, w * 0.22), th = 58 * LBL;
+    const tx = gx + gw + 14 * LBL, ty2 = Math.max(gy, Math.min(gy + gh - th, gy + gh - wh - th * 0.5));
+    hline(x, gx + gw, gy + gh - wh, tx, ty2 + th * 0.5, hexA(accent, 0.4), M_HAIR * 1.2 * LBL);
+    glassSlab(x, tx, ty2, tw, th, accent, 1);
+    x.textBaseline = 'top'; x.textAlign = 'left';
+    x.font = fsz(8, 600); x.fillStyle = hexA(accent, 0.9);
+    x.fillText(d.label + ' · ' + ellip(d.agent, 12) + (d.elapsedTxt ? ' · ' + d.elapsedTxt : ''), tx + 11 * LBL, ty2 + 8 * LBL);
+    x.font = fsd(15, 700); x.fillStyle = '#ffffff';
+    x.fillText(ellip(d.tool || '—', 20), tx + 11 * LBL, ty2 + 21 * LBL);
+    x.font = fsz(8.5, 500); x.fillStyle = 'rgba(178,186,198,.86)';
+    x.fillText(ellip(d.args || ('速率 ' + (d.rate || 0).toFixed(1) + ' · 调用 ' + d.calls), 34), tx + 11 * LBL, ty2 + 40 * LBL);
+    x.textBaseline = 'alphabetic';
+    /* scale caption */
+    x.font = fsz(7.5, 500); x.fillStyle = 'rgba(150,158,170,.78)'; x.textAlign = 'left';
+    x.fillText('水尺 · 45s 满量程', gx, gy - 8 * LBL);
+  }
+
+  /* ============================================================
+     READOUT 5 · AURORA — 幕帘读数：工具名做成一条发光的极光幕，
+     幕宽＝真实耗时进度，竖向条纹的流动速度＝真实事件速率。
+     ============================================================ */
+  function readoutAurora(x, w, h, box, now) {
+    const d = readoutData(now);
+    const accent = HF_CFG.accent;
+    const cw = Math.min(560, w * 0.34), ch = 40 * LBL;
+    const cx0 = (w - cw) * 0.42, cy0 = box.y + 10 * LBL;
+    /* curtain backing */
+    x.fillStyle = 'rgba(4,6,12,.72)'; rrect(x, cx0, cy0, cw, ch, 6 * LBL); x.fill();
+    /* the curtain itself: width = real progress / rate */
+    const frac = d.busy ? Math.max(0.04, Math.min(1, d.prog)) : Math.max(0.03, Math.min(1, d.rate / 20));
+    const fw = cw * frac;
+    const cg = x.createLinearGradient(cx0, cy0, cx0 + fw, cy0);
+    cg.addColorStop(0, hexA(d.color, 0.10));
+    cg.addColorStop(0.55, hexA(d.color, 0.42));
+    cg.addColorStop(1, hexA(accent, 0.62));
+    x.save();
+    x.beginPath(); rrect(x, cx0, cy0, Math.max(4, fw), ch, 6 * LBL); x.clip();
+    x.fillStyle = cg; x.fillRect(cx0, cy0, fw, ch);
+    /* vertical striations drift at the real event rate */
+    const spd = HF_CFG.quiet ? 0 : (10 + d.rate * 7);
+    x.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 26; i++) {
+      const sx2 = cx0 + ((i * 23 + d.sweep * spd) % cw);
+      if (sx2 > cx0 + fw) continue;
+      const hh = ch * (0.35 + 0.5 * ((i * 37) % 9) / 9);
+      const sg = x.createLinearGradient(0, cy0 + ch - hh, 0, cy0 + ch);
+      sg.addColorStop(0, hexA(accent, 0));
+      sg.addColorStop(1, hexA(accent, 0.22));
+      x.fillStyle = sg; x.fillRect(sx2, cy0 + ch - hh, 1.6 * LBL, hh);
+    }
+    x.globalCompositeOperation = 'source-over';
+    x.restore();
+    x.strokeStyle = hexA(accent, 0.34); x.lineWidth = M_HAIR * 1.3 * LBL; rrect(x, cx0, cy0, cw, ch, 6 * LBL); x.stroke();
+    /* text rides inside the curtain */
+    x.textBaseline = 'middle'; x.textAlign = 'left';
+    x.font = fsz(8, 600); x.fillStyle = hexA(accent, 0.95);
+    x.fillText(d.label + ' · ' + ellip(d.agent, 12), cx0 + 12 * LBL, cy0 + 11 * LBL);
+    x.font = fsd(15, 700); x.fillStyle = '#ffffff';
+    x.fillText(ellip(d.tool || '—', 24), cx0 + 12 * LBL, cy0 + 27 * LBL);
+    x.textAlign = 'right';
+    x.font = fsd(13, 700); x.fillStyle = d.busy ? '#ffffff' : hexA(accent, 0.9);
+    x.fillText(d.elapsedTxt || ((d.rate || 0).toFixed(1) + '/s'), cx0 + cw - 12 * LBL, cy0 + 20 * LBL);
+    x.textAlign = 'left'; x.textBaseline = 'alphabetic';
+    /* sub-line: args + real counters */
+    x.font = fsz(8.5, 500); x.fillStyle = 'rgba(186,194,206,.85)';
+    x.fillText(ellip(d.args || ('T' + d.turn + ' · S' + d.step + ' · ' + d.tools + ' 工具 · 调用 ' + d.calls), 62), cx0 + 2 * LBL, cy0 + ch + 14 * LBL);
+  }
+
+  /* ============================================================
+     Shared furniture — the readout is now per-style, so this only
+     draws the worker rail, frame, numeric strip and header.
+     ============================================================ */
+  function modeFurniture(x, w, box, now, kicker, cn) {
+    const railW = Math.min(330, w * 0.21), rx0 = w - railW - 30;
+    agentRail(x, rx0, box.y + 4, railW, now.workers, Math.max(21 * LBL, Math.min(34 * LBL, (box.h - 120) / Math.max(1, now.workers.length))));
+    sciFrame(x, box, HF_CFG.accent);
+    statStrip(x, Math.max(30, w - 620), 44, 590, now, HF_CFG.accent);
+    head(x, w, kicker, cn, now.liveCount + ' 活跃 · ' + ellip(now.title, 24));
   }
 
   /* ============================================================
@@ -1667,7 +2070,7 @@ function ingest(st) {
       const k = o.k, a = fogA(k, 1);
       const R = (54 + 62 * o.load) * k * P_SC * (o.focus ? 1.12 : 1);
       const seed = o.seed;
-      const warm = '#6f5bd6', cool = '#2f7fa8', hot = o.color;
+      const warm = '#6f5bd6', cool = '#2f7fa8', hot = o.col;
 
       /* --- emission gas: additive lobes, sizes from real load --- */
       x.globalCompositeOperation = 'lighter';
@@ -1727,14 +2130,14 @@ function ingest(st) {
         const px2 = o.X + Math.cos(ang) * rad;
         const py2 = o.Y + Math.sin(ang) * rad * 0.6;
         const pr = Math.max(1.4, (4.2 - 1.8 * life) * k);
-        blitGlow(x, c.cat.color, px2, py2, pr * 4.2, a * (0.34 - 0.18 * life));
+        blitGlow(x, callCol(o.col, c), px2, py2, pr * 4.2, a * (0.34 - 0.18 * life));
         x.beginPath(); x.arc(px2, py2, pr * 0.5, 0, Math.PI * 2);
-        x.fillStyle = hexA(c.cat.color, a * (0.95 - life * 0.45)); x.fill();
+        x.fillStyle = hexA(callCol(o.col, c), a * (0.95 - life * 0.45)); x.fill();
         /* bipolar jet on the newest call: this is what "a task arrived" looks like */
         if (ci === 0 && (c.age || 99) < 12 && !HF_CFG.quiet) {
           const jk = Math.max(0, 1 - (c.age || 0) / 12);
           const jl = R * 0.5 * jk;
-          x.strokeStyle = hexA(c.cat.color, a * 0.5 * jk); x.lineWidth = M_HAIR * 1.4 * LBL;
+          x.strokeStyle = hexA(callCol(o.col, c), a * 0.5 * jk); x.lineWidth = M_HAIR * 1.4 * LBL;
           x.beginPath();
           x.moveTo(px2 - Math.cos(ang) * jl, py2 - Math.sin(ang) * jl * 0.6);
           x.lineTo(px2 + Math.cos(ang) * jl, py2 + Math.sin(ang) * jl * 0.6);
@@ -1751,7 +2154,7 @@ function ingest(st) {
           x.textBaseline = 'top'; x.textAlign = 'left';
           x.font = fsz(8.5);
           labelScrim(x, lx2, ly2 + 9 * LBL, Math.max(x.measureText(txt).width, dl ? x.measureText(dl).width * 0.9 : 0), 21 * LBL, a);
-          x.fillStyle = hexA(c.cat.color, a * 0.96);
+          x.fillStyle = hexA(callCol(o.col, c), a * 0.96);
           x.fillText(txt, lx2, ly2);
           if (dl) { x.font = fsz(7.5, 500); x.fillStyle = 'rgba(196,204,216,' + (a * 0.85) + ')'; x.fillText(dl, lx2, ly2 + 11 * LBL); }
         }
@@ -1779,7 +2182,8 @@ function ingest(st) {
     x.textAlign = 'right'; x.font = fsz(9, 500); x.fillStyle = '#98a1af';
     x.fillText('星云 ' + now.workers.length + ' · 调用 ' + now.calls.length + ' · 事件 ' + now.events, w - 30, box.bot - 14);
     x.textAlign = 'left';
-    modeFurniture(x, w, box, now, 'N E B U L A', '星云 · ' + now.workers.length + ' 云', 'left');
+    readoutNebula(x, w, h, box, now);
+    modeFurniture(x, w, box, now, 'N E B U L A', '星云 · ' + now.workers.length + ' 云');
   }
 
   /* ============================================================
@@ -1820,12 +2224,12 @@ function ingest(st) {
       for (let r = 1; r <= rings; r++) {
         const rr = sysR * (0.44 + r * 0.30);
         x.beginPath(); x.ellipse(o.X, o.Y, rr, rr * TILT, 0, 0, Math.PI * 2);
-        x.strokeStyle = hexA(o.color, a * (o.focus ? 0.26 : 0.15)); x.lineWidth = M_HAIR * LBL; x.stroke();
+        x.strokeStyle = hexA(o.col, a * (o.focus ? 0.26 : 0.15)); x.lineWidth = M_HAIR * LBL; x.stroke();
       }
       /* load gauge: this system's real load, drawn as a ring around the star */
-      loadArc(x, o.X, o.Y, sysR * 1.08, o.load, o.color, a, M_HAIR * 2.0 * LBL);
-      blitGlow(x, o.color, o.X, o.Y, sysR * (0.72 + 0.5 * o.load), a * (0.28 + 0.3 * o.load));
-      starSpike(x, o.X, o.Y, sysR * 0.34 * (0.6 + o.load), o.color, a * 0.7);
+      loadArc(x, o.X, o.Y, sysR * 1.08, o.load, o.col, a, M_HAIR * 2.0 * LBL);
+      blitGlow(x, o.col, o.X, o.Y, sysR * (0.72 + 0.5 * o.load), a * (0.28 + 0.3 * o.load));
+      starSpike(x, o.X, o.Y, sysR * 0.34 * (0.6 + o.load), o.col, a * 0.7);
       x.beginPath(); x.arc(o.X, o.Y, (3.6 + 4.8 * o.load) * k, 0, Math.PI * 2);
       x.fillStyle = 'rgba(255,255,255,' + (a * 0.95) + ')'; x.fill();
       if (o.live && !HF_CFG.quiet) {
@@ -1852,19 +2256,19 @@ function ingest(st) {
             const aa = ang - q * 0.07 * dir;
             x.beginPath();
             x.arc(o.X + Math.cos(aa) * mr, o.Y + Math.sin(aa) * mr * TILT, Math.max(0.35, pr * (0.55 - q * 0.07)), 0, Math.PI * 2);
-            x.fillStyle = hexA(c.cat.color, fogA(kk, 0.32 * (1 - q / 7))); x.fill();
+            x.fillStyle = hexA(callCol(o.col, c), fogA(kk, 0.32 * (1 - q / 7))); x.fill();
           }
         }
-        if (mz > 0) blitGlow(x, c.cat.color, mx, my, pr * 4.4, fogA(kk, 0.26));
+        if (mz > 0) blitGlow(x, callCol(o.col, c), mx, my, pr * 4.4, fogA(kk, 0.26));
         x.beginPath(); x.arc(mx, my, pr, 0, Math.PI * 2);
-        x.fillStyle = hexA(c.cat.color, fogA(kk, c.ok ? 0.95 : 0.55)); x.fill();
+        x.fillStyle = hexA(callCol(o.col, c), fogA(kk, c.ok ? 0.95 : 0.55)); x.fill();
         if (!c.ok) {
           x.beginPath(); x.arc(mx, my, pr * 2.1, 0, Math.PI * 2);
           x.strokeStyle = 'rgba(255,125,138,' + fogA(kk, 0.55) + ')'; x.lineWidth = M_HAIR * LBL; x.stroke();
         }
         if (ci === 0 && HF_CFG.labels && k > 0.8) {
           x.textBaseline = 'middle'; x.textAlign = 'left'; x.font = fsz(8);
-          x.fillStyle = hexA(c.cat.color, fogA(kk, 0.9));
+          x.fillStyle = hexA(callCol(o.col, c), fogA(kk, 0.9));
           x.fillText(ellip(c.name, 12) + (durLabel(c) ? ' · ' + durLabel(c) : ''), mx + pr + 4 * LBL, my);
         }
       }
@@ -1887,7 +2291,8 @@ function ingest(st) {
     x.textAlign = 'right'; x.font = fsz(9, 500); x.fillStyle = '#98a1af';
     x.fillText('星系 ' + now.workers.length + ' · 卫星 ' + now.calls.length + ' · 速率 ' + (now.rate || 0), w - 30, box.bot - 14);
     x.textAlign = 'left';
-    modeFurniture(x, w, box, now, 'O R B I T', '星轨 · ' + now.phase, 'bottom');
+    readoutOrbit(x, w, h, box, now);
+    modeFurniture(x, w, box, now, 'O R B I T', '星轨 · ' + now.phase);
   }
 
   /* ============================================================
@@ -1919,16 +2324,19 @@ function ingest(st) {
 
       /* membrane: this neuron's own territory, so "one cell per agent" is unmistakable */
       const mg = x.createRadialGradient(o.X, o.Y, territory * 0.22, o.X, o.Y, territory);
-      mg.addColorStop(0, hexA(o.color, a * 0.045));
-      mg.addColorStop(0.74, hexA(o.color, a * (0.045 + 0.05 * o.load)));
-      mg.addColorStop(1, hexA(o.color, 0));
+      mg.addColorStop(0, hexA(o.col, a * 0.045));
+      mg.addColorStop(0.74, hexA(o.col, a * (0.045 + 0.05 * o.load)));
+      mg.addColorStop(1, hexA(o.col, 0));
       x.fillStyle = mg;
       x.beginPath(); x.arc(o.X, o.Y, territory, 0, Math.PI * 2); x.fill();
       x.beginPath(); x.arc(o.X, o.Y, territory, 0, Math.PI * 2);
-      x.strokeStyle = hexA(o.color, a * 0.11); x.lineWidth = M_HAIR * LBL; x.stroke();
+      x.strokeStyle = hexA(o.col, a * 0.11); x.lineWidth = M_HAIR * LBL; x.stroke();
 
       /* dendritic arbor: tapered, two-level, depth-graded, kept inside this cell */
-      const arms = Math.max(4, Math.round(dens(6 * P_DEND) * (0.6 + 0.5 * k)));
+      /* crowding guard: more agents on screen -> fewer dendrites each, so one
+         neuron's arbour never tangles into the next one */
+      const crowd = Math.max(0.45, 1.18 - cl.length * 0.075);
+      const arms = Math.max(3, Math.round(dens(6 * P_DEND) * (0.6 + 0.5 * k) * crowd));
       for (let d = 0; d < arms; d++) {
         const ang = (d / arms) * Math.PI * 2 + o.i * 0.7;
         const lift = (((d * 53 + o.seed) % 7) / 7 - 0.5) * 0.9;
@@ -1940,7 +2348,7 @@ function ingest(st) {
         for (let s = 1; s <= 3; s++) {
           const tx = o.X + (EX - o.X) * (s / 3), ty = o.Y + (EY - o.Y) * (s / 3);
           hline(x, px0, py0, tx, ty,
-            hexA(o.color, fogA(ek, (0.34 - 0.07 * s) * (0.45 + 0.75 * o.load))),
+            hexA(o.col, fogA(ek, (0.34 - 0.07 * s) * (0.45 + 0.75 * o.load))),
             Math.max(M_HAIR * LBL, (3.6 - 0.85 * s) * ek * LBL));
           px0 = tx; py0 = ty;
         }
@@ -1948,85 +2356,86 @@ function ingest(st) {
           const ba = ang + (b2 ? 0.62 : -0.62);
           const bl = territory * 0.20;
           const bx = EX + Math.cos(ba) * bl, by = EY + Math.sin(ba) * bl * 0.72;
-          hline(x, EX, EY, bx, by, hexA(o.color, fogA(ek, 0.17 * (0.45 + 0.7 * o.load))), M_HAIR * LBL);
+          hline(x, EX, EY, bx, by, hexA(o.col, fogA(ek, 0.17 * (0.45 + 0.7 * o.load))), M_HAIR * LBL);
           x.beginPath(); x.arc(bx, by, Math.max(0.6, 1.4 * ek), 0, Math.PI * 2);
-          x.fillStyle = hexA(o.color, fogA(ek, 0.38 + 0.3 * o.load)); x.fill();
+          x.fillStyle = hexA(o.col, fogA(ek, 0.38 + 0.3 * o.load)); x.fill();
         }
       }
 
-      /* axon: one per neuron, receding in depth, ending in terminal boutons */
-      const axAng = 0.46 + o.i * 0.09;
-      const axLen = territory * (0.92 + 0.30 * P_MYE);
-      const axX = o.X + Math.cos(axAng) * axLen, axY = o.Y + Math.sin(axAng) * axLen * 0.52;
-      const segs = P_MYE > 0 ? Math.max(2, Math.round(dens(5 * P_MYE))) : 0;
-      for (let s = 0; s <= segs; s++) {
-        const t0 = s / segs, t1 = (s + 0.72) / segs;
-        const wdt = (2.6 - 1.5 * t0) * k * LBL;
-        hline(x, o.X + (axX - o.X) * t0, o.Y + (axY - o.Y) * t0,
-              o.X + (axX - o.X) * Math.min(1, t1), o.Y + (axY - o.Y) * Math.min(1, t1),
-              hexA(s % 2 ? '#d6e6ff' : o.color, a * (0.26 - 0.08 * t0)), Math.max(M_HAIR * LBL, wdt));
+      /* Axon chains = information links of this agent's own tasks.
+         One chain per recent task line (up to 3); different sessions are different
+         neurons, so a busier agent visibly fans out more chains. */
+      const nChain = Math.max(1, Math.min(3, o.calls.length ? Math.round(Math.min(3, o.calls.length * Math.max(0.2, P_SPK))) : 1));
+      const chains = [];
+      for (let ci = 0; ci < nChain; ci++) {
+        const c = o.calls[ci] || null;
+        const ang = 0.30 + o.i * 0.09 + (ci - (nChain - 1) / 2) * 0.44;
+        const len = territory * (0.86 + 0.30 * P_MYE) * (1 - ci * 0.10);
+        chains.push({ c: c, x: o.X + Math.cos(ang) * len, y: o.Y + Math.sin(ang) * len * 0.52 });
       }
-
-      /* terminal boutons = this agent's real calls, one per call */
-      const nB = Math.min(o.calls.length, Math.max(0, Math.round(6 * P_SPK)));
-      for (let ci = 0; ci < nB; ci++) {
-        const c = o.calls[ci];
-        const ba = axAng + (ci - (nB - 1) / 2) * 0.34;
-        const bl = territory * (0.16 + 0.10 * ((ci * 29 + o.seed) % 5) / 5);
-        const bx = axX + Math.cos(ba) * bl, by = axY + Math.sin(ba) * bl * 0.7;
-        const br = (2.0 + Math.min(2.6, (c.ms || 0) / 900) + (c.idx === 0 ? 1.0 : 0)) * k;
-        blitGlow(x, c.cat.color, bx, by, br * 4.2, a * (0.30 + 0.24 * (c.idx === 0 ? 1 : 0.3)));
-        x.beginPath(); x.arc(bx, by, br, 0, Math.PI * 2);
-        x.fillStyle = hexA(c.cat.color, a * (c.ok ? 0.95 : 0.5)); x.fill();
-        if (!c.ok) {
-          x.beginPath(); x.arc(bx, by, br * 2.0, 0, Math.PI * 2);
+      chains.forEach(function (ch, ci) {
+        const fade = 1 - ci * 0.24;
+        const segs = P_MYE > 0 ? Math.max(2, Math.round(dens(5 * P_MYE))) : 0;
+        for (let s = 0; s <= segs; s++) {
+          const t0 = s / segs, t1 = Math.min(1, (s + 0.72) / segs);
+          const wdt = (2.6 - 1.5 * t0) * k * LBL * fade;
+          hline(x, o.X + (ch.x - o.X) * t0, o.Y + (ch.y - o.Y) * t0,
+                o.X + (ch.x - o.X) * t1, o.Y + (ch.y - o.Y) * t1,
+                hexA(s % 2 ? '#d6e6ff' : o.col, a * (0.26 - 0.08 * t0) * fade), Math.max(M_HAIR * LBL, wdt));
+        }
+        /* terminal bouton = that real call */
+        const c = ch.c;
+        const bcol = c ? callCol(o.col, c) : o.col;
+        const br = c ? (2.2 + Math.min(2.6, (c.ms || 0) / 900) + (c.idx === 0 ? 1.0 : 0)) * k : 2.0 * k;
+        blitGlow(x, bcol, ch.x, ch.y, br * 4.0, a * (c ? (0.30 + 0.22 * (c.idx === 0 ? 1 : 0.3)) : 0.12) * fade);
+        x.beginPath(); x.arc(ch.x, ch.y, br, 0, Math.PI * 2);
+        x.fillStyle = hexA(bcol, a * (c ? (c.ok === false ? 0.5 : 0.95) : 0.38)); x.fill();
+        if (c && c.ok === false) {
+          x.beginPath(); x.arc(ch.x, ch.y, br * 2.0, 0, Math.PI * 2);
           x.strokeStyle = 'rgba(255,125,138,' + (a * 0.55) + ')'; x.lineWidth = M_HAIR * LBL; x.stroke();
         }
-        /* the logical link: bouton -> its own neuron, never to another agent */
-        hline(x, axX, axY, bx, by, hexA(c.cat.color, a * 0.22), M_HAIR * LBL);
-        if (ci === 0 && HF_CFG.labels && k > 0.78) {
-          x.textBaseline = 'top'; x.textAlign = 'left'; x.font = fsz(8.5);
-          x.fillStyle = hexA(c.cat.color, a * 0.95);
-          x.fillText(ellip(c.name, 15) + (durLabel(c) ? ' · ' + durLabel(c) : ''), bx + br + 5 * LBL, by - 4 * LBL);
+        if (c && HF_CFG.labels && (k > 0.86 || o.focus)) {
+          x.textBaseline = 'middle'; x.textAlign = 'left'; x.font = fsz(8);
+          x.fillStyle = hexA(bcol, a * 0.92);
+          x.fillText(ellip(c.name, 14) + (durLabel(c) ? ' · ' + durLabel(c) : ''), ch.x + br + 5 * LBL, ch.y);
         }
-      }
-
-      /* spikes: fired by real activity only.
-           live tool  -> a train whose rate follows the real event rate
-           recent call-> one spike positioned by its true age
-           otherwise  -> nothing moves */
-      const spikes = [];
-      if (o.live && !HF_CFG.quiet) {
-        const rate = Math.max(0.4, Math.min(3, (now.rate || 0) / 6));
-        const n = Math.max(1, Math.round(2 * P_SPK));
-        for (let q = 0; q < n; q++) spikes.push({ t: ((M_T * rate * P_SPD + q / n) % 1), c: o.calls[0] || null });
-      }
-      o.calls.filter(function (c) { return (c.age || 99) < 4.5; })
-        .slice(0, Math.max(1, Math.round(3 * P_SPK)))
-        .forEach(function (c) { spikes.push({ t: Math.min(1, (c.age || 0) / 4.5), c: c }); });
-
-      const ux = axX - o.X, uy = axY - o.Y, L = Math.hypot(ux, uy) || 1;
-      spikes.forEach(function (sp) {
-        if (!(sp.t >= 0 && sp.t <= 1)) return;
-        const px2 = o.X + ux * sp.t, py2 = o.Y + uy * sp.t;
-        for (let s2 = 1; s2 <= 5; s2++) {
-          const tt = sp.t - s2 * 0.045;
-          if (tt < 0) continue;
-          const sx = o.X + ux * tt, sy = o.Y + uy * tt;
-          hline(x, sx - ux / L * 3.6, sy - uy / L * 3.6, sx + ux / L * 3.6, sy + uy / L * 3.6,
-            hexA('#8fb6ff', a * (0.36 * (1 - s2 / 6))), 2.6 * k * LBL);
-        }
-        blitGlow(x, '#dff0ff', px2, py2, 18 * k, a * 0.72);
-        x.beginPath(); x.arc(px2, py2, 2.8 * k, 0, Math.PI * 2);
-        x.fillStyle = 'rgba(255,255,255,' + a + ')'; x.fill();
       });
 
+      /* spikes run along the chain that owns the live / newest call */
+      const liveChain = chains[0];
+      if (liveChain) {
+        const spikes = [];
+        if (o.live && !HF_CFG.quiet) {
+          const rate = Math.max(0.4, Math.min(3, (now.rate || 0) / 6));
+          const nSp = Math.max(1, Math.round(2 * P_SPK));
+          for (let q = 0; q < nSp; q++) spikes.push((M_T * rate * P_SPD + q / nSp) % 1);
+        }
+        o.calls.filter(function (c) { return (c.age || 99) < 4.5; })
+          .slice(0, Math.max(1, Math.round(2 * P_SPK)))
+          .forEach(function (c) { spikes.push(Math.min(1, (c.age || 0) / 4.5)); });
+        const ux = liveChain.x - o.X, uy = liveChain.y - o.Y, L = Math.hypot(ux, uy) || 1;
+        spikes.forEach(function (tt) {
+          if (!(tt >= 0 && tt <= 1)) return;
+          const px2 = o.X + ux * tt, py2 = o.Y + uy * tt;
+          for (let s2 = 1; s2 <= 5; s2++) {
+            const t2 = tt - s2 * 0.045;
+            if (t2 < 0) continue;
+            const sx = o.X + ux * t2, sy = o.Y + uy * t2;
+            hline(x, sx - ux / L * 3.6, sy - uy / L * 3.6, sx + ux / L * 3.6, sy + uy / L * 3.6,
+              hexA('#8fb6ff', a * (0.36 * (1 - s2 / 6))), 2.6 * k * LBL);
+          }
+          blitGlow(x, '#dff0ff', px2, py2, 18 * k, a * 0.72);
+          x.beginPath(); x.arc(px2, py2, 2.8 * k, 0, Math.PI * 2);
+          x.fillStyle = 'rgba(255,255,255,' + a + ')'; x.fill();
+        });
+      }
+
       /* soma: shaded sphere with a nucleus, not a flat dot */
-      blitGlow(x, o.color, o.X, o.Y, somaR * (3.0 + 1.8 * o.load), a * (0.15 + 0.22 * o.load));
+      blitGlow(x, o.col, o.X, o.Y, somaR * (3.0 + 1.8 * o.load), a * (0.15 + 0.22 * o.load));
       const gr = x.createRadialGradient(o.X - somaR * 0.34, o.Y - somaR * 0.38, somaR * 0.08, o.X, o.Y, somaR);
       gr.addColorStop(0, 'rgba(255,255,255,' + (a * 0.66) + ')');
-      gr.addColorStop(0.40, hexA(o.color, a * (0.58 + 0.38 * o.load)));
-      gr.addColorStop(1, hexA(o.color, a * 0.13));
+      gr.addColorStop(0.40, hexA(o.col, a * (0.58 + 0.38 * o.load)));
+      gr.addColorStop(1, hexA(o.col, a * 0.13));
       x.beginPath(); x.arc(o.X, o.Y, somaR, 0, Math.PI * 2); x.fillStyle = gr; x.fill();
       x.beginPath(); x.arc(o.X + somaR * 0.16, o.Y + somaR * 0.14, somaR * 0.34, 0, Math.PI * 2);
       x.fillStyle = hexA('#05070f', a * 0.35); x.fill();
@@ -2047,7 +2456,8 @@ function ingest(st) {
     x.textAlign = 'right'; x.font = fsz(9, 500); x.fillStyle = '#98a1af';
     x.fillText('神经元 ' + now.workers.length + ' · 调用 ' + now.calls.length + ' · 速率 ' + (now.rate || 0), w - 30, box.bot - 14);
     x.textAlign = 'left';
-    modeFurniture(x, w, box, now, 'S Y N A P S E', '神经 · ' + now.phase, 'left');
+    readoutSynapse(x, w, h, box, now, cl);
+    modeFurniture(x, w, box, now, 'S Y N A P S E', '神经 · ' + now.phase);
   }
 
   /* ============================================================
@@ -2105,7 +2515,7 @@ function ingest(st) {
       const kk = 0.64 + 0.5 * dz;
       const cxp = left + colW * (i + 0.5);
       const load = wk.load;
-      const col = wk.color || HF_CFG.accent;
+      const col = actCol(wk);
       const top = horizon + 14 + (1 - dz) * 34;
       const a = fogA(kk, 1);
       const flash = flashOf(wk.id);
@@ -2121,7 +2531,7 @@ function ingest(st) {
       blitGlow(x, col, cxp, floorY, colW * 0.42 * kk, a * (0.12 + 0.24 * load));
 
       x.textAlign = 'center'; x.textBaseline = 'alphabetic';
-      x.font = fsd(10.5 * kk + 1, 700);
+      x.font = fsd(12 * kk + 1.5, 700);
       x.fillStyle = hexA(col, a * (load > 0.25 ? 0.98 : 0.55));
       x.fillText(ellip(wk.name, 11), cxp, top - 12 * LBL);
       x.font = fsz(8, 500); x.fillStyle = hexA(col, a * 0.55);
@@ -2138,23 +2548,23 @@ function ingest(st) {
         const r = (3.4 + (c.idx === 0 ? 1.7 : 0) + Math.min(2.2, (c.ms || 0) / 1100)) * spread * kk;
         /* falling streak above the drop: shows direction and fills the column */
         const sg = x.createLinearGradient(0, y - r * 8, 0, y);
-        sg.addColorStop(0, hexA(c.cat.color, 0));
-        sg.addColorStop(1, hexA(c.cat.color, a * 0.30));
+        sg.addColorStop(0, hexA(callCol(col, c), 0));
+        sg.addColorStop(1, hexA(callCol(col, c), a * 0.30));
         x.fillStyle = sg;
         x.fillRect(dx - r * 0.34, y - r * 8, r * 0.68, r * 8);
-        blitGlow(x, c.cat.color, dx, y, r * 3.6, a * (0.42 + 0.26 * (c.idx === 0 ? 1 : 0)));
+        blitGlow(x, callCol(col, c), dx, y, r * 3.6, a * (0.42 + 0.26 * (c.idx === 0 ? 1 : 0)));
         x.beginPath();
         x.moveTo(dx, y - r * 2.2);
         x.quadraticCurveTo(dx + r, y - r * 0.2, dx, y + r * 0.95);
         x.quadraticCurveTo(dx - r, y - r * 0.2, dx, y - r * 2.2);
-        x.fillStyle = hexA(c.cat.color, a * (c.ok ? 0.95 : 0.55)); x.fill();
+        x.fillStyle = hexA(callCol(col, c), a * (c.ok ? 0.95 : 0.55)); x.fill();
         if (!c.ok) {
           x.beginPath(); x.arc(dx, y, r * 2.0, 0, Math.PI * 2);
           x.strokeStyle = 'rgba(255,125,138,' + (a * 0.5) + ')'; x.lineWidth = M_HAIR * LBL; x.stroke();
         }
         if (ci === 0 && HF_CFG.labels && ph < 0.62) {
           x.textAlign = 'left'; x.textBaseline = 'top'; x.font = fsz(8.5);
-          x.fillStyle = hexA(c.cat.color, a * 0.95);
+          x.fillStyle = hexA(callCol(col, c), a * 0.95);
           x.fillText(ellip(c.name, 12), dx + r + 4 * LBL, y - 10 * LBL);
           const dl = durLabel(c);
           if (dl) { x.font = fsz(7.5, 500); x.fillStyle = 'rgba(190,198,210,' + (a * 0.7) + ')'; x.fillText(dl, dx + r + 4 * LBL, y); }
@@ -2168,7 +2578,7 @@ function ingest(st) {
         for (let r2 = 0; r2 < rN; r2++) {
           x.beginPath();
           x.ellipse(cxp, floorY, (colW * 0.09 + r2 * colW * 0.13 * (1 - k2)) * kk, (2.4 + r2 * 3.6) * (1 - k2) * kk, 0, 0, Math.PI * 2);
-          x.strokeStyle = hexA(fresh.cat.color, a * (0.46 * k2 * (1 - r2 / (rN + 1)))); x.lineWidth = M_HAIR * LBL; x.stroke();
+          x.strokeStyle = hexA(callCol(col, fresh), a * (0.46 * k2 * (1 - r2 / (rN + 1)))); x.lineWidth = M_HAIR * LBL; x.stroke();
         }
       }
       /* pool: the channel keeps a lit basin where its drops land */
@@ -2185,7 +2595,8 @@ function ingest(st) {
     x.textAlign = 'right'; x.font = fsz(9, 500); x.fillStyle = '#98a1af';
     x.fillText('通道 ' + cols + ' · 调用 ' + now.calls.length + ' · 速率 ' + (now.rate || 0), w - 30, box.bot - 8);
     x.textAlign = 'left';
-    modeFurniture(x, w, box, now, 'C A S C A D E', '瀑布 · ' + cols + ' 流', 'center');
+    readoutCascade(x, w, h, box, now);
+    modeFurniture(x, w, box, now, 'C A S C A D E', '瀑布 · ' + cols + ' 流');
   }
 
   /* ============================================================
@@ -2231,7 +2642,7 @@ function ingest(st) {
       const kk = 1 / (1 + zz * 0.42);
       const a = fogA(kk, 1);
       const load = wk.load;
-      const hue = wk.color || HF_CFG.accent;
+      const hue = actCol(wk);
       const flash = flashOf(wk.id);
       const yBase = box.y + 56 + (box.h - 120) * ((b + 0.5) / bands) - zz * 10;
       const parallax = HF_CFG.quiet ? 0 : Math.sin(M_T * 0.11 + b) * 16 * zz;
@@ -2281,16 +2692,16 @@ function ingest(st) {
         const px2 = prog * w;
         const yy = yAt(px2) + thick * 0.35;
         const r = (2.4 + Math.min(3.2, (c.ms || 0) / 850) + (c.idx === 0 ? 1.3 : 0)) * kk;
-        blitGlow(x, c.cat.color, px2, yy, r * 5.2, a * (0.32 + 0.3 * (c.idx === 0 ? 1 : 0.4)));
+        blitGlow(x, callCol(hue, c), px2, yy, r * 5.2, a * (0.32 + 0.3 * (c.idx === 0 ? 1 : 0.4)));
         x.beginPath(); x.arc(px2, yy, r, 0, Math.PI * 2);
-        x.fillStyle = hexA(c.cat.color, a * (c.ok ? 0.95 : 0.5)); x.fill();
+        x.fillStyle = hexA(callCol(hue, c), a * (c.ok ? 0.95 : 0.5)); x.fill();
         if (!c.ok) {
           x.beginPath(); x.arc(px2, yy, r * 2, 0, Math.PI * 2);
           x.strokeStyle = 'rgba(255,125,138,' + (a * 0.5) + ')'; x.lineWidth = M_HAIR * LBL; x.stroke();
         }
         if (ci === 0 && HF_CFG.labels && kk > 0.82) {
           x.textBaseline = 'middle'; x.textAlign = 'left'; x.font = fsz(8.5);
-          x.fillStyle = hexA(c.cat.color, a * 0.95);
+          x.fillStyle = hexA(callCol(hue, c), a * 0.95);
           x.fillText(ellip(c.name, 13) + (durLabel(c) ? ' · ' + durLabel(c) : ''), px2 + r + 5 * LBL, yy);
         }
       }
@@ -2318,7 +2729,8 @@ function ingest(st) {
     x.textAlign = 'right'; x.font = fsz(9, 500); x.fillStyle = '#98a1af';
     x.fillText('光带 ' + bands + ' · 调用 ' + now.calls.length + ' · 速率 ' + (now.rate || 0), w - 30, box.bot - 10);
     x.textAlign = 'left';
-    modeFurniture(x, w, box, now, 'A U R O R A', '极光 · ' + now.phase, 'center');
+    readoutAurora(x, w, h, box, now);
+    modeFurniture(x, w, box, now, 'A U R O R A', '极光 · ' + now.phase);
   }
 
   function drawModeFrame(now) {
@@ -2581,6 +2993,29 @@ function ingest(st) {
     swWrap.appendChild(custom);
     secColor.appendChild(swWrap);
 
+    /* ---- 2b. colour mode: the accent picker must reach every style ---- */
+    const secCM = SEC('配色 / COLOUR', '全风格生效');
+    const cmWrap = document.createElement('div');
+    cmWrap.className = 'hfs-pre';
+    const CM_LIST = [['cat', '类别色'], ['agent', '身份色'], ['accent', '统一主色']];
+    function renderColourMode() {
+      cmWrap.textContent = '';
+      CM_LIST.forEach(function (o) {
+        const b = document.createElement('button');
+        b.textContent = o[1];
+        b.dataset.cm = o[0];
+        if ((HF_CFG.colorMode || 'cat') === o[0]) b.className = 'on';
+        b.onclick = function () { HF_CFG.colorMode = o[0]; hfSaveCfg(); renderColourMode(); };
+        cmWrap.appendChild(b);
+      });
+    }
+    renderColourMode();
+    secCM.appendChild(cmWrap);
+    const cmNote = document.createElement('div');
+    cmNote.className = 'hfs-note';
+    cmNote.textContent = '类别色＝按工具类型着色（信息量最大）；身份色＝每个 agent 用自己的颜色；统一主色＝六个风格全部跟随上面的主色。';
+    secCM.appendChild(cmNote);
+
     /* ---- 3. density / glow ---- */
     const secFeel = SEC('观感 / FEEL', '即时生效');
     const dRow = document.createElement('div');
@@ -2659,7 +3094,7 @@ function ingest(st) {
     rBtn.textContent = '恢复默认观感';
     rBtn.onclick = function () {
       HF_CFG.accent = '#8fe3ff'; HF_CFG.density = 1; HF_CFG.glow = 1;
-      HF_CFG.labels = true; HF_CFG.quiet = false; HF_CFG.perf = 'auto';
+      HF_CFG.labels = true; HF_CFG.quiet = false; HF_CFG.perf = 'auto'; HF_CFG.colorMode = 'cat';
       for (const k in HF_ST) delete HF_ST[k];
       for (const k in HF_POST) delete HF_POST[k];
       hfSaveCfg(); hfSaveStyle(); syncControls(); applyAccentVar();
@@ -2673,6 +3108,7 @@ function ingest(st) {
     body.insertBefore(secPost, body.firstChild);
     body.insertBefore(secStyle, body.firstChild);
     body.insertBefore(secPre, body.firstChild);
+    body.insertBefore(secCM, body.firstChild);
     body.insertBefore(secColor, body.firstChild);
     body.insertBefore(secMode, body.firstChild);
 
@@ -2695,6 +3131,7 @@ function ingest(st) {
       styRows.forEach(function (r) { const v = r.get(); r.inp.value = String(v); r.out.textContent = r.fmt(v); });
       postRows.forEach(function (r) { const v = r.get(); r.inp.value = String(v); r.out.textContent = r.fmt(v); });
       try { renderPresets(); } catch (e) {}
+      try { renderColourMode(); } catch (e) {}
     }
     function setAccent(c, fromPicker) {
       HF_CFG.accent = c;
