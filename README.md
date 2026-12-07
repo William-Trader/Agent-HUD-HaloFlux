@@ -151,6 +151,8 @@ winget install --id rocksdanister.LivelyWallpaper
 
 详见 [INSTALL.md](INSTALL.md)。
 
+> 换机器、或把部署交给**另一个 agent**：见 [docs/DEPLOY-AGENT.md](docs/DEPLOY-AGENT.md) —— 按机器性能选画质档位、布设本地 agent 网关链路、逐项验收与故障矩阵。
+
 ## Codex Hooks（可选，反应更快更准）
 
 默认靠轮询 `~/.codex/sessions` 判断 Codex 活动。如果装了 Codex 桌面版（支持 Hooks），

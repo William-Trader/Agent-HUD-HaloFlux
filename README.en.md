@@ -130,6 +130,8 @@ winget install --id rocksdanister.LivelyWallpaper
 
 Full prerequisites and troubleshooting: [INSTALL.md](INSTALL.md).
 
+> Moving to another machine, or handing the deployment to **another agent**: see [docs/DEPLOY-AGENT.md](docs/DEPLOY-AGENT.md) — pick a quality tier from real hardware, lay out the local agent gateway chain, then verify step by step.
+
 ## Layout
 
 | Path | Purpose |
