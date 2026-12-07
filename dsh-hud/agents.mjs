@@ -13,6 +13,7 @@ try { ({ DatabaseSync } = await import('node:sqlite')); } catch (e) {}
 
 const HOME = homedir();
 const ACTIVE_MS = 45 * 1000;        // 45 秒内有写入算“活跃”（停止后更快安静）
+const BUSY_MS = 8 * 1000;           // 真在干活时日志是持续写入的：静默超过 8 秒就是空闲，不是“思考中”
 const RECENT_MS = 30 * 60 * 1000;   // 30 分钟内出现过才算“最近用过”
 
 const COLORS = {
@@ -27,8 +28,15 @@ const COLORS = {
   pi: '#A1A1AA'
 };
 
-function tailLines(file, bytes = 256 * 1024) {
-  let fd = null;
+/* 日志静默即空闲：事件流最后一条可能是 think/tool，但进程早已停下等输入。
+   只有 BUSY_MS 内仍在写入，才允许报“思考/干活/输出”这类忙碌态。 */
+function settle(state, agoMs) {
+  const s = String(state || '');
+  if (agoMs > BUSY_MS && /思考|干活|输出|执行|生成|运行|使用中/.test(s)) return '空闲';
+  return state;
+}
+
+function tailLines(file, bytes = 256 * 1024) {  let fd = null;
   try {
     const st = statSync(file);
     const start = Math.max(0, st.size - bytes);
@@ -172,7 +180,7 @@ function probeCodex(now) {
   const model = meta.model || '';
   const title = meta.title || '';
   if (!active) state = '空闲';
-  return { id: 'codex', name: 'Codex', color: COLORS.codex, state, detail, active, at, model, title };
+  return { id: 'codex', name: 'Codex', color: COLORS.codex, state: settle(state, ago), detail, active, at, model, title };
 }
 
 /* ---------------- WorkBuddy ----------------
@@ -271,7 +279,7 @@ function probeClaude(now) {
   }
   const active = ago < ACTIVE_MS;
   if (!active) state = '空闲';
-  return { id: 'claude', name: 'Claude Code', color: COLORS.claude, state, detail, active, at: f.mtimeMs };
+  return { id: 'claude', name: 'Claude Code', color: COLORS.claude, state: settle(state, ago), detail, active, at: f.mtimeMs };
 }
 
 /* ---------------- Kimi Code ----------------
@@ -333,7 +341,7 @@ function probeKimi(now) {
   }
   const active = ago < ACTIVE_MS;
   if (!active) state = '空闲';
-  return { ...base, state, detail, active, at: f.mtimeMs, model, title: kimiMeta(f.path) };
+  return { ...base, state: settle(state, ago), detail, active, at: f.mtimeMs, model, title: kimiMeta(f.path) };
 }
 
 /* ---------------- GitHub Copilot ----------------
@@ -382,7 +390,7 @@ function probeCopilot(now) {
   }
   const active = ago < ACTIVE_MS;
   if (!active) state = '空闲';
-  return { ...base, state, detail, active, at: f.mtimeMs, model };
+  return { ...base, state: settle(state, ago), detail, active, at: f.mtimeMs, model };
 }
 
 /* ---------------- Grok Build（xAI 终端编程助手） ----------------
@@ -454,7 +462,7 @@ function probeGrok(now) {
   }
   const active = (now - at) < ACTIVE_MS;
   if (!active) state = '空闲';
-  return { ...base, state, detail, active, at, model };
+  return { ...base, state: settle(state, now - at), detail, active, at, model };
 }
 
 /* ---------------- ZCode ----------------
@@ -505,7 +513,7 @@ function probeZCode(now) {
       }
       const active = (now - at) < ACTIVE_MS;
       if (!active) state = '空闲';
-      return { ...base, state, detail, active, at, model, title: row.title ? shortText(row.title, 44) : '' };
+      return { ...base, state: settle(state, now - at), detail, active, at, model, title: row.title ? shortText(row.title, 44) : '' };
     } finally { try { db.close(); } catch (e) {} }
   } catch (e) {
     return { ...base, state: '未运行', detail: '', active: false, at: 0 };
@@ -524,7 +532,8 @@ function probePi(now) {
   const ago = now - f.mtimeMs;
   if (ago > RECENT_MS) return { ...base, state: '未运行', detail: '', active: false, at: f.mtimeMs };
   const active = ago < ACTIVE_MS;
-  return { ...base, state: active ? '干活' : '空闲', detail: active ? '会话写入中' : '', active, at: f.mtimeMs };
+  const busy = ago < BUSY_MS;
+  return { ...base, state: busy ? '干活' : '空闲', detail: busy ? '会话写入中' : '', active, at: f.mtimeMs };
 }
 
 let cache = { at: 0, data: [] };

@@ -1,4 +1,4 @@
-﻿/* DSH ? HALOFLUX ??live bridge (injected after HALOFLUX's own script).
+/* DSH ? HALOFLUX ??live bridge (injected after HALOFLUX's own script).
    - replaces every simulated panel with real DeepSeek Harness data
    - drives the beat clock / beams / ring / camera from actual activity
    - idle = completely still (no drift, no camera push-in, no fake loops)
@@ -892,6 +892,128 @@ function ingest(st) {
     try { return Object.assign(d, JSON.parse(localStorage.getItem('hf.cfg') || '{}')); } catch (e) { return d; }
   })();
   function hfSaveCfg() { try { localStorage.setItem('hf.cfg', JSON.stringify(HF_CFG)); } catch (e) {} }
+
+  /* ---------- per-style parameters: every mode gets its own tunables ---------- */
+  const STY_META = {
+    flow: [
+      { k: 'beam', label: '光束强度', min: 0, max: 2, step: 0.05, d: 1 },
+      { k: 'ring', label: '环带速度', min: 0.2, max: 2.5, step: 0.05, d: 1 },
+      { k: 'haze', label: '雾与粒子', min: 0, max: 2, step: 0.05, d: 1 },
+      { k: 'runner', label: '跑灯密度', min: 0, max: 2, step: 0.05, d: 1 }
+    ],
+    cloud: [
+      { k: 'scale', label: '云团尺度', min: 0.6, max: 1.8, step: 0.05, d: 1 },
+      { k: 'puff', label: '原恒星寿命', min: 0.4, max: 2.5, step: 0.05, d: 1 },
+      { k: 'dust', label: '尘带浓度', min: 0, max: 1.5, step: 0.05, d: 0.8 },
+      { k: 'spin', label: '云团流动', min: 0, max: 2.5, step: 0.05, d: 1 }
+    ],
+    orbital: [
+      { k: 'radius', label: '系统尺度', min: 0.6, max: 1.5, step: 0.05, d: 1 },
+      { k: 'tilt', label: '轨道倾角', min: 0.2, max: 2, step: 0.05, d: 1 },
+      { k: 'tail', label: '彗尾长度', min: 0, max: 2, step: 0.05, d: 1 },
+      { k: 'moons', label: '卫星数量', min: 0.2, max: 2, step: 0.05, d: 1 },
+      { k: 'speed', label: '公转速度', min: 0, max: 2.5, step: 0.05, d: 1 }
+    ],
+    grid: [
+      { k: 'dend', label: '树突数量', min: 0.4, max: 2, step: 0.05, d: 1 },
+      { k: 'speed', label: '传导速度', min: 0.2, max: 2.5, step: 0.05, d: 1 },
+      { k: 'myelin', label: '髓鞘节段', min: 0, max: 2, step: 0.05, d: 1 },
+      { k: 'spark', label: '放电强度', min: 0, max: 2.5, step: 0.05, d: 1 }
+    ],
+    dash: [
+      { k: 'channels', label: '通道数', min: 3, max: 9, step: 1, d: 7 },
+      { k: 'drop', label: '水滴密度', min: 0.2, max: 2.5, step: 0.05, d: 1 },
+      { k: 'ripple', label: '落地涟漪', min: 0, max: 2, step: 0.05, d: 1 },
+      { k: 'width', label: '通道宽度', min: 0.6, max: 1.6, step: 0.05, d: 1 }
+    ],
+    aurora: [
+      { k: 'bands', label: '光带数量', min: 3, max: 8, step: 1, d: 6 },
+      { k: 'thick', label: '光带厚度', min: 0.4, max: 2, step: 0.05, d: 1 },
+      { k: 'amp', label: '摆动振幅', min: 0.2, max: 2, step: 0.05, d: 1 },
+      { k: 'knot', label: '光结密度', min: 0, max: 2, step: 0.05, d: 1 },
+      { k: 'speed', label: '流速', min: 0, max: 2.5, step: 0.05, d: 1 }
+    ]
+  };
+  const POST_META = [
+    { k: 'bloom', label: '辉光溢出', min: 0, max: 0.3, step: 0.01, d: 0.12 },
+    { k: 'vignette', label: '暗角', min: 0, max: 0.8, step: 0.02, d: 0 },
+    { k: 'grain', label: '胶片颗粒', min: 0, max: 0.6, step: 0.02, d: 0 },
+    { k: 'scan', label: '扫描线', min: 0, max: 0.4, step: 0.01, d: 0 },
+    { k: 'scrim', label: '读数暗底', min: 0, max: 1, step: 0.05, d: 0.9 },
+    { k: 'drift', label: '镜头漂移', min: 0, max: 2, step: 0.05, d: 1 }
+  ];
+  /* presets: one click per style, then fine-tune below */
+  const STY_PRESETS = {
+    flow: [
+      { name: '素净', v: { beam: 0.5, ring: 0.8, haze: 0.5, runner: 0.5 } },
+      { name: '标准', v: { beam: 1, ring: 1, haze: 1, runner: 1 } },
+      { name: '浓郁', v: { beam: 1.6, ring: 1.3, haze: 1.6, runner: 1.5 } }
+    ],
+    cloud: [
+      { name: '稀薄星云', v: { scale: 0.8, puff: 0.7, dust: 0.4, spin: 0.6 } },
+      { name: '标准', v: { scale: 1, puff: 1, dust: 0.8, spin: 1 } },
+      { name: '深空浓云', v: { scale: 1.4, puff: 1.7, dust: 1.3, spin: 1.3 } }
+    ],
+    orbital: [
+      { name: '紧凑仪表', v: { radius: 0.75, tilt: 0.7, tail: 0.5, moons: 0.6, speed: 0.8 } },
+      { name: '标准', v: { radius: 1, tilt: 1, tail: 1, moons: 1, speed: 1 } },
+      { name: '宏大星系', v: { radius: 1.3, tilt: 1.25, tail: 1.7, moons: 1.6, speed: 1.2 } }
+    ],
+    grid: [
+      { name: '静息网络', v: { dend: 0.7, speed: 0.6, myelin: 0.6, spark: 0.5 } },
+      { name: '标准', v: { dend: 1, speed: 1, myelin: 1, spark: 1 } },
+      { name: '高频放电', v: { dend: 1.4, speed: 1.7, myelin: 1.3, spark: 1.9 } }
+    ],
+    dash: [
+      { name: '细流', v: { channels: 5, drop: 0.6, ripple: 0.6, width: 0.85 } },
+      { name: '标准', v: { channels: 7, drop: 1, ripple: 1, width: 1 } },
+      { name: '暴雨', v: { channels: 9, drop: 1.8, ripple: 1.5, width: 1.15 } }
+    ],
+    aurora: [
+      { name: '薄纱', v: { bands: 4, thick: 0.7, amp: 0.7, knot: 0.6, speed: 0.7 } },
+      { name: '标准', v: { bands: 6, thick: 1, amp: 1, knot: 1, speed: 1 } },
+      { name: '极光风暴', v: { bands: 8, thick: 1.5, amp: 1.6, knot: 1.6, speed: 1.5 } }
+    ]
+  };
+  const HF_ST = (function () { try { return JSON.parse(localStorage.getItem('hf.style') || '{}') || {}; } catch (e) { return {}; } })();
+  const HF_POST = (function () { try { return JSON.parse(localStorage.getItem('hf.post') || '{}') || {}; } catch (e) { return {}; } })();
+  function hfSaveStyle() {
+    try {
+      localStorage.setItem('hf.style', JSON.stringify(HF_ST));
+      localStorage.setItem('hf.post', JSON.stringify(HF_POST));
+    } catch (e) {}
+  }
+  function styDef(k) {
+    const m = STY_META[HF_MODE]; if (!m) return 1;
+    for (let i = 0; i < m.length; i++) if (m[i].k === k) return m[i].d;
+    return 1;
+  }
+  function sv(k) {
+    const s = HF_ST[HF_MODE];
+    const v = s && s[k] != null ? s[k] : styDef(k);
+    return isFinite(v) ? v : 1;
+  }
+  function pv(k) {
+    const v = HF_POST[k] != null ? HF_POST[k] : (function () {
+      for (let i = 0; i < POST_META.length; i++) if (POST_META[i].k === k) return POST_META[i].d;
+      return 0;
+    })();
+    return isFinite(v) ? v : 0;
+  }
+  function stySig() {
+    const m = STY_META[HF_MODE] || [];
+    const s = HF_ST[HF_MODE] || {};
+    let out = '';
+    for (let i = 0; i < m.length; i++) out += (s[m[i].k] == null ? m[i].d : s[m[i].k]) + ',';
+    return out + '|' + pv('bloom') + pv('vignette') + pv('grain') + pv('scan');
+  }
+  function applyPreset(i) {
+    const list = STY_PRESETS[HF_MODE] || [];
+    const p = list[i]; if (!p) return;
+    HF_ST[HF_MODE] = Object.assign({}, p.v);
+    hfSaveStyle();
+    try { if (window.__hfStyleSync) window.__hfStyleSync(); } catch (e) {}
+  }
   let HF_MODE = (function () {
     try { var q = new URLSearchParams(location.search).get('mode'); if (q && MODE_LIST.some(function (x) { return x.id === q; })) return q; } catch (e) {}
     try { return localStorage.getItem('hf.mode') || 'flow'; } catch (e) { return 'flow'; }
@@ -942,6 +1064,8 @@ function ingest(st) {
     if (isFlow) { try { resizeAll(); } catch (e) {} }
     try { document.body.dataset.hfMode = HF_MODE; } catch (e) {}
     document.querySelectorAll('.hf-mode-btn,.hfs-mb').forEach(function (b) { b.classList.toggle('on', b.dataset.mode === HF_MODE); });
+    /* the style console follows the selected mode */
+    try { if (window.__hfStyleSync) window.__hfStyleSync(); } catch (e) {}
   }
 /* ============================================================
      DISPLAY MODES — each style carries the agent's real work.
@@ -994,63 +1118,67 @@ function ingest(st) {
     } catch (e) { return 'balanced'; }
   }
   const F_DISPLAY = '"Bahnschrift SemiCondensed","Segoe UI Semibold","DIN Alternate",Segoe UI,sans-serif';
-  const FX = { scene: null, bloom: null, overlay: null, key: '' };
+  const FX = { scene: null, bloom: null, overlay: null, key: '', okey: '' };
   function ensureFX(w, h, dpr) {
     const key = w + 'x' + h + 'x' + dpr;
-    if (FX.key === key && FX.scene) return FX;
-    FX.key = key;
-    const mk = function (sc) {
-      const c = document.createElement('canvas');
-      c.width = Math.max(2, Math.round(w * dpr * sc));
-      c.height = Math.max(2, Math.round(h * dpr * sc));
-      return c;
-    };
-    FX.scene = mk(1);
-    FX.bloom = mk(0.26);
-
-    /* one cached overlay: lens vignette + scanlines + film grain */
-    const o = document.createElement('canvas');
+    if (FX.key !== key || !FX.scene) {
+      FX.key = key;
+      const mk = function (sc) {
+        const c = document.createElement('canvas');
+        c.width = Math.max(2, Math.round(w * dpr * sc));
+        c.height = Math.max(2, Math.round(h * dpr * sc));
+        return c;
+      };
+      FX.scene = mk(1);
+      FX.bloom = mk(0.26);
+      FX.overlay = null; FX.okey = '';
+    }
+    /* the filmic overlay costs two full-size canvases: build it only when a layer is on */
+    const vn = pv('vignette'), gr = pv('grain'), sc = pv('scan');
+    if (!(vn > 0 || gr > 0 || sc > 0)) { FX.overlay = null; FX.okey = ''; return FX; }
+    const okey = key + '|' + vn + ',' + gr + ',' + sc;
+    if (FX.okey === okey && FX.overlay) return FX;
+    FX.okey = okey;
+    const o = FX.overlay && FX.overlay.width === Math.round(w * dpr) ? FX.overlay : document.createElement('canvas');
     o.width = Math.round(w * dpr); o.height = Math.round(h * dpr);
     const g = o.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const vg = g.createRadialGradient(w * 0.5, h * 0.46, Math.min(w, h) * 0.30, w * 0.5, h * 0.5, Math.max(w, h) * 0.80);
-    vg.addColorStop(0, 'rgba(0,0,0,0)');
-    vg.addColorStop(0.55, 'rgba(0,0,0,0.20)');
-    vg.addColorStop(1, 'rgba(0,0,0,0.66)');
-    g.fillStyle = vg; g.fillRect(0, 0, w, h);
-    g.fillStyle = 'rgba(0,0,0,0.085)';
-    for (let y = 0; y < h; y += 3) g.fillRect(0, y, w, 1);
-    const tile = document.createElement('canvas'); tile.width = tile.height = 128;
-    const tg = tile.getContext('2d');
-    const id = tg.createImageData(128, 128);
-    for (let i = 0; i < id.data.length; i += 4) {
-      const v = 200 + Math.random() * 55;
-      id.data[i] = v; id.data[i + 1] = v; id.data[i + 2] = v;
-      id.data[i + 3] = 16 + Math.random() * 20;
+    g.clearRect(0, 0, w, h);
+    if (vn > 0) {
+      const vg = g.createRadialGradient(w * 0.5, h * 0.46, Math.min(w, h) * 0.30, w * 0.5, h * 0.5, Math.max(w, h) * 0.80);
+      vg.addColorStop(0, 'rgba(0,0,0,0)');
+      vg.addColorStop(0.55, 'rgba(0,0,0,' + (0.25 * vn).toFixed(3) + ')');
+      vg.addColorStop(1, 'rgba(0,0,0,' + Math.min(0.95, vn).toFixed(3) + ')');
+      g.fillStyle = vg; g.fillRect(0, 0, w, h);
     }
-    tg.putImageData(id, 0, 0);
-    g.globalAlpha = 0.5;
-    g.fillStyle = g.createPattern(tile, 'repeat');
-    g.fillRect(0, 0, w, h);
-    g.globalAlpha = 1;
+    if (sc > 0) {
+      g.fillStyle = 'rgba(0,0,0,' + sc.toFixed(3) + ')';
+      for (let y = 0; y < h; y += 3) g.fillRect(0, y, w, 1);
+    }
+    if (gr > 0) {
+      const tile = document.createElement('canvas'); tile.width = tile.height = 128;
+      const tg = tile.getContext('2d');
+      const id = tg.createImageData(128, 128);
+      for (let i = 0; i < id.data.length; i += 4) {
+        const v = 200 + Math.random() * 55;
+        id.data[i] = v; id.data[i + 1] = v; id.data[i + 2] = v;
+        id.data[i + 3] = 16 + Math.random() * 20;
+      }
+      tg.putImageData(id, 0, 0);
+      g.globalAlpha = Math.min(1, gr);
+      g.fillStyle = g.createPattern(tile, 'repeat');
+      g.fillRect(0, 0, w, h);
+      g.globalAlpha = 1;
+    }
     FX.overlay = o;
-    const v2 = document.createElement('canvas');
-    v2.width = o.width; v2.height = o.height;
-    const g2 = v2.getContext('2d');
-    g2.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const vg2 = g2.createRadialGradient(w * 0.5, h * 0.46, Math.min(w, h) * 0.30, w * 0.5, h * 0.5, Math.max(w, h) * 0.80);
-    vg2.addColorStop(0, 'rgba(0,0,0,0)');
-    vg2.addColorStop(0.55, 'rgba(0,0,0,0.20)');
-    vg2.addColorStop(1, 'rgba(0,0,0,0.66)');
-    g2.fillStyle = vg2; g2.fillRect(0, 0, w, h);
-    FX.vignette = v2;
     return FX;
   }
   function composite(x, c, fx, qp) {
     const tt = performance.now() / 1000;
     /* a very slow camera drift + breathing bloom keeps the frame from reading as a static sticker */
-    const ox = HF_CFG.quiet ? 0 : Math.sin(tt * 0.21) * 2.2;
-    const oy = HF_CFG.quiet ? 0 : Math.cos(tt * 0.17) * 1.5;
+    const dr = HF_CFG.quiet ? 0 : pv('drift');
+    const ox = dr ? Math.sin(tt * 0.21) * 2.2 * dr : 0;
+    const oy = dr ? Math.cos(tt * 0.17) * 1.5 * dr : 0;
     x.setTransform(1, 0, 0, 1, 0, 0);
     x.globalCompositeOperation = 'source-over';
     x.globalAlpha = 1;
@@ -1058,8 +1186,9 @@ function ingest(st) {
     x.fillRect(0, 0, c.width, c.height);
     x.drawImage(fx.scene, ox, oy);
     const tier = perfTier();
-    const wantBloom = tier === 'gpu' ? 0.12 : 0;
-    if (qp > 0.5 && wantBloom > 0) {
+    const tierK = tier === 'gpu' ? 1 : tier === 'saver' ? 0.35 : 0.7;
+    const wantBloom = pv('bloom') * tierK;
+    if (qp > 0.5 && wantBloom > 0.004) {
       const b = fx.bloom.getContext('2d');
       b.setTransform(1, 0, 0, 1, 0, 0);
       b.globalCompositeOperation = 'source-over';
@@ -1069,12 +1198,13 @@ function ingest(st) {
       b.drawImage(fx.scene, 0, 0, fx.bloom.width, fx.bloom.height);
       b.globalCompositeOperation = 'source-over';
       x.globalCompositeOperation = 'lighter';
-      x.globalAlpha = HF_CFG.quiet ? wantBloom : (wantBloom + 0.06 * Math.sin(tt * 0.7));
+      const breathe = HF_CFG.quiet ? 0 : 0.06 * tierK * Math.sin(tt * 0.7);
+      x.globalAlpha = Math.max(0, Math.min(1, wantBloom + breathe));
       x.drawImage(fx.bloom, ox, oy, c.width, c.height);
       x.globalAlpha = 1;
       x.globalCompositeOperation = 'source-over';
     }
-    /* no grain / scanline / vignette: this build reads sharp, not filmic */
+    if (fx.overlay) x.drawImage(fx.overlay, 0, 0, c.width, c.height);
   }
 
   function gA(a) { return Math.max(0, Math.min(1, a * (HF_CFG.glow == null ? 1 : HF_CFG.glow))); }
@@ -1093,7 +1223,9 @@ function ingest(st) {
   }
   const BG_CACHE = new Map();
   function bgLayer(key, w, h, dpr, paint) {
-    const rec = BG_CACHE.get(key);
+    /* cache key must follow accent + style params, or edits look like they did nothing */
+    const ck = key + '|' + (HF_CFG.accent || '') + '|' + stySig();
+    const rec = BG_CACHE.get(ck);
     if (rec && rec.w === w && rec.h === h && rec.dpr === dpr) return rec.c;
     const c = rec ? rec.c : document.createElement('canvas');
     c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
@@ -1101,7 +1233,7 @@ function ingest(st) {
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
     paint(g);
-    BG_CACHE.set(key, { c: c, w: w, h: h, dpr: dpr });
+    BG_CACHE.set(ck, { c: c, w: w, h: h, dpr: dpr });
     if (BG_CACHE.size > 12) BG_CACHE.clear();
     return c;
   }
@@ -1229,7 +1361,8 @@ function ingest(st) {
   }
   function taskPlate(x, px0, py0, pw, ph, now, accent, big) {
     /* a dark scrim isolates the readout from the scene behind it */
-    blitGlow(x, '#02030a', px0 + pw / 2, py0 + ph / 2, pw * 0.92, 0.9);
+    const scr = pv('scrim');
+    if (scr > 0) blitGlow(x, '#02030a', px0 + pw / 2, py0 + ph / 2, pw * 0.92, 0.9 * scr);
     plate(x, px0, py0, pw, ph, accent);
     x.textBaseline = 'top'; x.textAlign = 'left';
     x.beginPath(); x.arc(px0 + 15, py0 + 13, 3, 0, Math.PI * 2);
@@ -1250,20 +1383,20 @@ function ingest(st) {
   }
   function agentRail(x, rx, ry, rw, workers, pitch) {
     x.textBaseline = 'top'; x.textAlign = 'left';
-    x.font = '600 8px ' + FONT; x.fillStyle = 'rgba(180,188,201,.72)';
+    x.font = fsz(8.5, 600); x.fillStyle = 'rgba(186,194,206,.78)';
     x.fillText('智能体 / WORKERS · ' + workers.length, rx, ry);
-    let yy = ry + 17;
+    let yy = ry + 18 * LBL;
     workers.slice(0, 9).forEach(function (w) {
       const live = w.load > 0.25;
-      x.beginPath(); x.arc(rx + 4, yy + 5, 2.6, 0, Math.PI * 2);
+      x.beginPath(); x.arc(rx + 4, yy + 5 * LBL, 2.8 * LBL, 0, Math.PI * 2);
       x.fillStyle = hexA(w.color, live ? 1 : 0.34); x.fill();
-      if (live) blitGlow(x, w.color, rx + 4, yy + 5, 15, 0.4);
-      x.font = '600 9px ' + FONT; x.fillStyle = live ? '#d8dce3' : 'rgba(160,166,176,.55)';
-      x.fillText(ellip(w.name, 12), rx + 12, yy);
+      if (live) blitGlow(x, w.color, rx + 4, yy + 5 * LBL, 16 * LBL, 0.4);
+      x.font = fsz(9.5, 600); x.fillStyle = live ? 'rgba(226,231,238,.96)' : 'rgba(166,173,184,.58)';
+      x.fillText(ellip(w.name, 17), rx + 13 * LBL, yy);
       x.textAlign = 'right';
-      x.font = '500 8px ' + FONT;
-      x.fillStyle = live ? hexA(w.color, 0.85) : 'rgba(140,146,156,.38)';
-      x.fillText(ellip(w.calls.length ? (w.calls.length + ' 调用') : (w.state || ''), 11), rx + rw, yy + 1);
+      x.font = fsz(8.5, 500);
+      x.fillStyle = live ? hexA(w.color, 0.9) : 'rgba(146,153,164,.42)';
+      x.fillText(ellip(w.calls.length ? (w.calls.length + ' 调用') : (w.state || ''), 14), rx + rw, yy + 1);
       x.textAlign = 'left';
       yy += pitch;
     });
@@ -1333,6 +1466,7 @@ function ingest(st) {
     else if (busy) phase = '执行';
     else if (allCalls.length) phase = '收束';
     const tot = st.totals || {};
+    markEvents(workers);
     return {
       st: st, workers: workers, focus: focus, calls: allCalls,
       busy: busy, status: status, phase: phase, toolName: toolName,
@@ -1350,583 +1484,843 @@ function ingest(st) {
   }
 
   /* ============================================================
-     NEBULA 星云 — each worker is a cloud; every tool call is a
-     puff born at its core, drifting out and fading.
+     SHARED 3D MODEL — one independent cluster per agent.
+
+     Hard rules this block obeys:
+       1. Agents are NOT connected to each other. No line, orbit, field
+          or fibre ever runs between two different agents.
+       2. The only links drawn are agent -> its own tasks / tool calls.
+       3. Every moving element is derived from real data: the call name,
+          its duration, its ok flag and its age. Nothing animates on a
+          decorative timer pretending to be work.
+       4. Depth is real: perspective projection (cam3), scene rotation
+          (rot3), depth fog (fogA) and painter-order z sorting.
+       5. Text is sized from the real canvas width (fsz) so a 4K
+          wallpaper stays as legible as the DOM text in FLOW.
      ============================================================ */
-    function drawCloud(x, w, h, dpr) {
+  const SEEN_CALLS = new Map();
+  const FLASH_AT = new Map();
+  /* a newly arrived call fires a 0.9 s flash on that agent only */
+  function markEvents(workers) {
+    const t = performance.now();
+    for (let i = 0; i < workers.length; i++) {
+      const wk = workers[i];
+      const n = wk.calls.length;
+      const prev = SEEN_CALLS.get(wk.id);
+      if (prev != null && n > prev) FLASH_AT.set(wk.id, t);
+      SEEN_CALLS.set(wk.id, n);
+    }
+    if (FLASH_AT.size > 64) FLASH_AT.clear();
+  }
+  function flashOf(id) {
+    const t = FLASH_AT.get(id);
+    return t ? Math.max(0, 1 - (performance.now() - t) / 900) : 0;
+  }
+  let LBL = 1;                                   /* label scale, set per frame from canvas width */
+  function fsz(px, weight) { return (weight || 700) + ' ' + (px * LBL).toFixed(1) + 'px ' + FONT; }
+  function fsd(px, weight) { return (weight || 700) + ' ' + (px * LBL).toFixed(1) + 'px ' + F_DISPLAY; }
+  function hashStr(s) {
+    let h = 0; s = String(s || '');
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 100003;
+    return h;
+  }
+  /* deterministic placement on a 3D shell; the busy agent sits nearest */
+  function clusterLayout(now, box, opt) {
+    const ws = now.workers.slice(0, opt.max || 9);
+    const n = ws.length;
+    const spin = HF_CFG.quiet ? 0 : M_T * (opt.spin == null ? 0.05 : opt.spin);
+    const ca = Math.cos(spin), sa = Math.sin(spin), cb = Math.cos(spin * 0.45), sb = Math.sin(spin * 0.45);
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const wk = ws[i];
+      const focus = !!(now.focus && wk.id === now.focus.id);
+      const t = n === 1 ? 0.5 : (i + 0.5) / n;
+      const a = i * 2.399963 - Math.PI / 2;
+      const yz = (1 - 2 * t) * (opt.flat == null ? 0.82 : opt.flat);
+      const ring = Math.sqrt(Math.max(0.06, 1 - yz * yz));
+      const rr = (opt.r0 == null ? 0.60 : opt.r0) + 0.30 * Math.sqrt(t);
+      const px = Math.cos(a) * ring * rr;
+      const py = yz * rr;
+      const pz = Math.sin(a) * ring * rr * (opt.depth == null ? 1 : opt.depth) + (focus ? 0.5 : 0);
+      const p = rot3(px, py, pz, ca, sa, cb, sb);
+      const P = cam3(p.x, p.y, p.z, box.cx, box.cy, opt.sc);
+      /* anisotropic spread: use the real width of a 16:9 stage instead of a circle */
+      if (opt.sx && opt.sx !== 1) P.x = box.cx + (P.x - box.cx) * opt.sx;
+      if (opt.sy && opt.sy !== 1) P.y = box.cy + (P.y - box.cy) * opt.sy;
+      /* keep every system inside the usable stage: nothing may be clipped by the
+         right-hand worker rail or by the top/bottom furniture */
+      const padL = opt.padL == null ? 96 : opt.padL;
+      const padR = opt.padR == null ? 372 : opt.padR;
+      P.x = Math.max(padL, Math.min(box.w - padR, P.x));
+      P.y = Math.max(box.top + 52, Math.min(box.bot - 58, P.y));
+      out.push({
+        wk: wk, i: i, n: n, focus: focus, X: P.x, Y: P.y, k: P.k, z: p.z,
+        calls: wk.calls, load: wk.load, dormant: !!wk.dormant, seed: hashStr(wk.id),
+        color: wk.color || HF_CFG.accent, flash: flashOf(wk.id),
+        live: !!(now.focus && now.focus.id === wk.id && now.liveTool)
+      });
+    }
+    out.sort(function (A, B) { return A.z - B.z; });
+    return out;
+  }
+  /* a call's own phase: derived from when it really happened, never random */
+  function callPhase(c, span) {
+    const seed = (c.at || 0) % 9973;
+    return ((seed / 9973) + (c.age || 0) / (span || 60)) % 1;
+  }
+  function durLabel(c) {
+    if (!c.ms) return '';
+    return c.ms >= 1000 ? (c.ms / 1000).toFixed(1) + 's' : Math.round(c.ms) + 'ms';
+  }
+  /* shared furniture: every style ends with the same real-data panels */
+  function modeFurniture(x, w, box, now, kicker, cn, platePos) {
+    const pw = Math.min(420, w * 0.30), ph = 96 * LBL;
+    const px = platePos === 'center' ? (w - pw) / 2 : Math.max(24, Math.min(w - pw - 24, 30));
+    const py = platePos === 'center' ? box.y + 4 : box.bot - ph - 14;
+    taskPlate(x, px, py, pw, ph, now, HF_CFG.accent, platePos === 'center' ? 17 : 18);
+    const railW = Math.min(360, w * 0.24), rx0 = w - railW - 30;
+    agentRail(x, rx0, box.y + 4, railW, now.workers, Math.max(21 * LBL, Math.min(34 * LBL, (box.h - 120) / Math.max(1, now.workers.length))));
+    sciFrame(x, box, HF_CFG.accent);
+    statStrip(x, Math.max(30, w - 620), 44, 590, now, HF_CFG.accent);
+    head(x, w, kicker, cn, now.liveCount + ' 活跃 · ' + ellip(now.title, 24));
+  }
+  /* 4-point diffraction spike: reads as a star, not as a node in a graph */
+  function starSpike(x, px, py, r, col, a) {
+    x.strokeStyle = hexA(col, a * 0.55); x.lineWidth = M_HAIR;
+    x.beginPath();
+    x.moveTo(px - r, py); x.lineTo(px + r, py);
+    x.moveTo(px, py - r); x.lineTo(px, py + r);
+    x.stroke();
+  }
+  /* load gauge: a real ring for a real number, so brightness/size read as data */
+  function loadArc(x, cx2, cy2, r, load, col, a, lw) {
+    x.beginPath(); x.arc(cx2, cy2, r, 0, Math.PI * 2);
+    x.strokeStyle = hexA(col, a * 0.14); x.lineWidth = lw * 0.7; x.stroke();
+    if (load > 0.01) {
+      x.beginPath();
+      x.arc(cx2, cy2, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, load));
+      x.strokeStyle = hexA(col, a * 0.82); x.lineWidth = lw; x.stroke();
+    }
+  }
+  /* small dark plate behind a floating label so it never fights the scene */
+  function labelScrim(x, tx, ty, tw, th, a) {
+    x.fillStyle = 'rgba(4,6,12,' + (a * 0.58) + ')';
+    x.fillRect(tx - 4 * LBL, ty - th * 0.72, tw + 8 * LBL, th);
+  }
+
+  /* ============================================================
+     NEBULA 星云 — a real emission nebula per agent: layered gas,
+     dust lanes, a bright stellar core and embedded protostars.
+     Each cloud is its own system; clouds never link to each other.
+     ============================================================ */
+  function drawCloud(x, w, h, dpr) {
     const now = modeNow();
     const box = modeBox(w, h);
     const bg = bgLayer('nebula', w, h, dpr, function (g) {
-      stageBg(g, w, h, box, '#5a45c8');
-      const gas = ['#241a4e', '#0c2b3e', '#3a1430', '#0d2f38', '#1d1738'];
+      stageBg(g, w, h, box, '#3a2a86');
+      /* deep-field gas: broad, low-contrast, so the clouds sit in space */
+      const gas = ['#241a4e', '#0c2b3e', '#3a1430', '#0d2f38', '#1d1738', '#2a1f5c'];
       gas.forEach(function (cl, i) {
-        blitGlow(g, cl, w * (0.2 + 0.15 * (i % 3)), box.cy + (i - 2) * box.h * 0.13, Math.max(w, h) * 0.34, 0.85);
+        blitGlow(g, cl, w * (0.14 + 0.15 * (i % 4)), box.cy + (i - 2.5) * box.h * 0.16, Math.max(w, h) * 0.42, 0.7);
       });
+      /* faint background stars: fixed positions, no per-frame jitter */
+      g.fillStyle = 'rgba(226,234,246,.5)';
+      for (let i = 0; i < 90; i++) {
+        const sx = ((i * 7919) % 1000) / 1000 * w;
+        const sy = ((i * 104729) % 1000) / 1000 * h;
+        const sr = ((i * 31) % 3) * 0.35 + 0.35;
+        g.globalAlpha = 0.25 + ((i * 17) % 5) / 8;
+        g.beginPath(); g.arc(sx, sy, sr, 0, Math.PI * 2); g.fill();
+      }
+      g.globalAlpha = 1;
     });
     x.drawImage(bg, 0, 0, w, h);
+    if (!now.workers.length) return;
 
-    const ws = now.workers;
-    if (!ws.length) return;
-    const cx = box.cx, cy = box.cy;
-    const sc = Math.min(box.w * 0.34, box.h * 0.44);
-    const spin = HF_CFG.quiet ? 0 : M_T * 0.08;
-    const ca = Math.cos(spin), sa = Math.sin(spin), cb = Math.cos(spin * 0.62), sb = Math.sin(spin * 0.62);
-
-    /* nuclei sit on a 3D shell; puffs orbit them on tilted 3D planes */
-    const items = [];
-    ws.forEach(function (wk, i) {
-      const n = ws.length;
-      const a = i * 2.399963 - Math.PI / 2;
-      const rr = 0.30 + 0.60 * Math.sqrt((i + 0.6) / n);
-      const yz = 1 - 2 * ((i + 0.5) / n);
-      const ring = Math.sqrt(Math.max(0.02, 1 - yz * yz));
-      const wx = Math.cos(a) * ring * rr, wy = yz * rr, wz = Math.sin(a) * ring * rr;
-      const w3 = rot3(wx, wy, wz, ca, sa, cb, sb);
-      const W = cam3(w3.x, w3.y, w3.z, cx, cy, sc);
-      const load = wk.load;
-      items.push({ kind: 'nucleus', w: wk, X: W.x, Y: W.y, k: W.k, z: W.z, load: load, R: 36 + 44 * load });
-      wk.calls.forEach(function (c, ci) {
-        const life = Math.min(1, c.age / 150);
-        const oa = ci * 2.399963 + wk.id.length;
-        const orad = 0.10 + 0.42 * life + ci * 0.012;
-        const oy = Math.cos(oa * 1.31) * orad * 0.85;
-        const orx = Math.cos(oa) * orad, orz = Math.sin(oa) * orad;
-        const r2 = rot3(orx, oy, orz, ca, sa, cb, sb);
-        const P = cam3(w3.x + r2.x, w3.y + r2.y, w3.z + r2.z, cx, cy, sc);
-        items.push({ kind: 'puff', w: wk, c: c, X: P.x, Y: P.y, k: P.k, z: P.z, life: life });
+    const P_SC = sv('scale'), P_PUFF = sv('puff'), P_DUST = sv('dust'), P_SPIN = sv('spin');
+    /* Staggered two-row lattice instead of a 3D shell: a shell let big clouds overlap
+       and left holes; a lattice guarantees separation, fills the stage evenly and still
+       reads in depth (far row smaller + dimmer + higher, near row larger + brighter). */
+    const nC = Math.min(now.workers.length, 8);
+    const colsN = Math.max(1, Math.ceil(nC / 2));
+    const ux0 = 116, ux1 = Math.max(ux0 + 240, w - 386), uy0 = box.y + 76, uy1 = box.bot - 88;
+    const cellW = (ux1 - ux0) / colsN;
+    const drift = HF_CFG.quiet ? 0 : Math.sin(M_T * 0.07 * P_SPIN) * 9;
+    const cl = [];
+    for (let i = 0; i < nC; i++) {
+      const wk = now.workers[i];
+      const row = i % 2;                        /* 0 = far row, 1 = near row */
+      const col = Math.floor(i / 2);
+      const z = row ? 0.42 : -0.42;
+      cl.push({
+        wk: wk, i: i, n: nC, focus: !!(now.focus && wk.id === now.focus.id),
+        X: ux0 + cellW * (col + 0.5) + (row ? cellW * 0.20 + drift : -cellW * 0.08 - drift),
+        Y: (row ? uy1 - (uy1 - uy0) * 0.20 : uy0 + (uy1 - uy0) * 0.20),
+        k: 1 / (1 + z * 0.55), z: z, calls: wk.calls, load: wk.load,
+        dormant: !!wk.dormant, seed: hashStr(wk.id), color: wk.color || HF_CFG.accent,
+        flash: flashOf(wk.id), live: !!(now.focus && now.focus.id === wk.id && now.liveTool)
       });
-    });
-    items.sort(function (m, n) { return m.z - n.z; });
-
-    /* filaments between nuclei, fogged by depth */
-    const nuc = items.filter(function (o) { return o.kind === 'nucleus'; });
-    for (let i = 0; i < nuc.length; i++) {
-      for (let j = i + 1; j < nuc.length; j++) {
-        const A = nuc[i], B = nuc[j];
-        const dd = Math.hypot(A.X - B.X, A.Y - B.Y);
-        if (dd > sc * 1.05) continue;
-        const kk = (A.k + B.k) * 0.5;
-        hline(x, A.X, A.Y, B.X, B.Y, 'rgba(150,166,205,' + fogA(kk, 0.22) + ')', M_HAIR);
-        const live = Math.min(A.load, B.load);
-        if (live > 0.2 && !HF_CFG.quiet) {
-          const tt = ((M_T * 0.3 + i * 0.17 + j * 0.11) % 1);
-          const px = A.X + (B.X - A.X) * tt, py = A.Y + (B.Y - A.Y) * tt;
-          x.beginPath(); x.arc(px, py, 1.6 * kk, 0, Math.PI * 2);
-          x.fillStyle = hexA(HF_CFG.accent, fogA(kk, 0.75 * live)); x.fill();
-        }
-      }
     }
+    cl.sort(function (A, B) { return A.z - B.z; });
 
-    items.forEach(function (o) {
-      if (o.kind === 'puff') {
-        const c = o.c, prad = Math.max(2.2, (9 - 5 * o.life) * o.k);
-        const pal = fogA(o.k, (1 - o.life * 0.8) * (c.idx === 0 ? 1 : 0.72));
-        blitGlow(x, c.cat.color, o.X, o.Y, prad * 2.2, 0.32 * pal);
-        x.beginPath(); x.arc(o.X, o.Y, prad * 0.6, 0, Math.PI * 2);
-        x.fillStyle = hexA(c.cat.color, 0.85 * pal); x.fill();
-        if (c.idx === 0 && HF_CFG.labels && o.k > 0.9) {
-          x.textBaseline = 'top'; x.textAlign = 'left';
-          x.font = '700 8.5px ' + FONT; x.fillStyle = hexA(c.cat.color, 0.92);
-          x.fillText(ellip(c.name, 13), o.X + prad + 5, o.Y - 8);
-          if (c.ms) {
-            x.font = '500 7.5px ' + FONT; x.fillStyle = 'rgba(168,176,190,.7)';
-            x.fillText(c.ms >= 1000 ? (c.ms / 1000).toFixed(1) + 's' : Math.round(c.ms) + 'ms', o.X + prad + 5, o.Y + 3);
-          }
-        }
-        return;
+    cl.forEach(function (o) {
+      const k = o.k, a = fogA(k, 1);
+      const R = (54 + 62 * o.load) * k * P_SC * (o.focus ? 1.12 : 1);
+      const seed = o.seed;
+      const warm = '#6f5bd6', cool = '#2f7fa8', hot = o.color;
+
+      /* --- emission gas: additive lobes, sizes from real load --- */
+      x.globalCompositeOperation = 'lighter';
+      const lobes = Math.max(6, Math.round(dens(11) * (0.55 + 0.5 * k)));
+      for (let i = 0; i < lobes; i++) {
+        const ang = i * 2.399963 + seed * 0.013 + (HF_CFG.quiet ? 0 : M_T * 0.012 * P_SPIN);
+        const rad = R * (0.20 + 0.52 * ((i * 37 + seed) % 11) / 11);
+        const lx = o.X + Math.cos(ang) * rad;
+        const ly = o.Y + Math.sin(ang) * rad * 0.62;
+        const lr = R * (0.34 + 0.34 * ((i * 53 + seed) % 7) / 7);
+        const tone = i % 4 === 0 ? hot : (i % 4 === 1 ? warm : (i % 4 === 2 ? cool : '#8f6ad8'));
+        blitGlow(x, tone, lx, ly, lr, a * (0.10 + 0.13 * o.load) * (o.dormant ? 0.4 : 1));
       }
-      const wk = o.w, R = o.R;
-      blitGlow(x, wk.color, o.X, o.Y, R * 1.05, fogA(o.k, 0.2 + 0.26 * o.load));
-      const br = 1 + (HF_CFG.quiet ? 0 : 0.05 * Math.sin(M_T * 2.2 + o.z * 3));
-      x.beginPath(); x.arc(o.X, o.Y, (5 + 5 * o.load) * o.k * br, 0, Math.PI * 2);
-      x.fillStyle = hexA(wk.color, fogA(o.k, 0.55 + 0.4 * o.load)); x.fill();
-      x.beginPath(); x.arc(o.X, o.Y, 2.4 * o.k, 0, Math.PI * 2);
-      x.fillStyle = '#ffffff'; x.globalAlpha = fogA(o.k, 0.9); x.fill(); x.globalAlpha = 1;
+      x.globalCompositeOperation = 'source-over';
+
+      /* --- dust lane: a dark sweep that gives the cloud volume --- */
+      if (P_DUST > 0) {
+        x.save();
+        x.translate(o.X, o.Y);
+        x.rotate(((seed % 60) - 30) * Math.PI / 180);
+        x.globalAlpha = a * 0.42 * P_DUST;
+        x.fillStyle = '#04050c';
+        x.beginPath();
+        x.ellipse(0, R * 0.06, R * 0.92, R * 0.20, 0, 0, Math.PI * 2);
+        x.fill();
+        x.globalAlpha = a * 0.22 * P_DUST;
+        x.beginPath();
+        x.ellipse(-R * 0.18, -R * 0.22, R * 0.55, R * 0.13, 0.4, 0, Math.PI * 2);
+        x.fill();
+        x.restore();
+        x.globalAlpha = 1;
+      }
+
+      /* --- ionisation front: bright rim on the lit side --- */
+      x.beginPath();
+      x.ellipse(o.X, o.Y, R * 0.86, R * 0.56, ((seed % 40) - 20) * Math.PI / 180, -0.9, 1.5);
+      x.strokeStyle = hexA(hot, a * (0.14 + 0.22 * o.load)); x.lineWidth = M_HAIR * 1.6 * LBL; x.stroke();
+
+      /* load gauge around the cloud: this agent's real load, as a ring */
+      loadArc(x, o.X, o.Y, R * 0.99, o.load, hot, a, M_HAIR * 2.2 * LBL);
+
+      /* --- stellar core with diffraction spikes --- */
+      const pulse = o.live && !HF_CFG.quiet ? 1 + 0.06 * Math.sin(M_T * 4.2) : 1;
+      blitGlow(x, '#ffffff', o.X, o.Y, R * 0.30 * pulse, a * (0.30 + 0.34 * o.load));
+      blitGlow(x, hot, o.X, o.Y, R * 0.52 * pulse, a * (0.22 + 0.28 * o.load));
+      starSpike(x, o.X, o.Y, (9 + 12 * o.load) * k * pulse, '#ffffff', a);
+      x.beginPath(); x.arc(o.X, o.Y, (2.6 + 2.4 * o.load) * k, 0, Math.PI * 2);
+      x.fillStyle = 'rgba(255,255,255,' + a + ')'; x.fill();
+
+      /* --- embedded protostars: one per real call, spiral by age --- */
+      const nC = Math.min(o.calls.length, Math.max(1, Math.round(9 * P_PUFF)));
+      for (let ci = 0; ci < nC; ci++) {
+        const c = o.calls[ci];
+        const life = Math.min(1, (c.age || 0) / (160 * P_PUFF));
+        const ang = ci * 2.399963 + (c.at || 0) % 7 + (HF_CFG.quiet ? 0 : M_T * 0.05 * P_SPIN);
+        const rad = R * (0.22 + 0.66 * life);
+        const px2 = o.X + Math.cos(ang) * rad;
+        const py2 = o.Y + Math.sin(ang) * rad * 0.6;
+        const pr = Math.max(1.4, (4.2 - 1.8 * life) * k);
+        blitGlow(x, c.cat.color, px2, py2, pr * 4.2, a * (0.34 - 0.18 * life));
+        x.beginPath(); x.arc(px2, py2, pr * 0.5, 0, Math.PI * 2);
+        x.fillStyle = hexA(c.cat.color, a * (0.95 - life * 0.45)); x.fill();
+        /* bipolar jet on the newest call: this is what "a task arrived" looks like */
+        if (ci === 0 && (c.age || 99) < 12 && !HF_CFG.quiet) {
+          const jk = Math.max(0, 1 - (c.age || 0) / 12);
+          const jl = R * 0.5 * jk;
+          x.strokeStyle = hexA(c.cat.color, a * 0.5 * jk); x.lineWidth = M_HAIR * 1.4 * LBL;
+          x.beginPath();
+          x.moveTo(px2 - Math.cos(ang) * jl, py2 - Math.sin(ang) * jl * 0.6);
+          x.lineTo(px2 + Math.cos(ang) * jl, py2 + Math.sin(ang) * jl * 0.6);
+          x.stroke();
+        }
+        if (!c.ok) {
+          x.beginPath(); x.arc(px2, py2, pr * 1.9, 0, Math.PI * 2);
+          x.strokeStyle = 'rgba(255,125,138,' + (a * 0.6) + ')'; x.lineWidth = M_HAIR * LBL; x.stroke();
+        }
+        if (ci === 0 && HF_CFG.labels && k > 0.8) {
+          const txt = ellip(c.name, 14);
+          const dl = durLabel(c);
+          const lx2 = px2 + pr + 5 * LBL, ly2 = py2 - 9 * LBL;
+          x.textBaseline = 'top'; x.textAlign = 'left';
+          x.font = fsz(8.5);
+          labelScrim(x, lx2, ly2 + 9 * LBL, Math.max(x.measureText(txt).width, dl ? x.measureText(dl).width * 0.9 : 0), 21 * LBL, a);
+          x.fillStyle = hexA(c.cat.color, a * 0.96);
+          x.fillText(txt, lx2, ly2);
+          if (dl) { x.font = fsz(7.5, 500); x.fillStyle = 'rgba(196,204,216,' + (a * 0.85) + ')'; x.fillText(dl, lx2, ly2 + 11 * LBL); }
+        }
+      }
+
+      /* --- a real new call: the whole cloud lights up once --- */
+      if (o.flash > 0) {
+        x.globalCompositeOperation = 'lighter';
+        blitGlow(x, '#ffffff', o.X, o.Y, R * (0.7 + 0.8 * (1 - o.flash)), o.flash * 0.30 * a);
+        x.globalCompositeOperation = 'source-over';
+      }
+
       if (HF_CFG.labels) {
-        x.textBaseline = 'top'; x.textAlign = 'left';
-        x.font = '700 9.5px ' + FONT;
-        x.fillStyle = o.load > 0.25 ? '#eef3fa' : 'rgba(214,221,232,.62)';
-        x.fillText(ellip(wk.name, 12), o.X - 8, o.Y - R * 0.62 - 14);
+        x.textBaseline = 'alphabetic'; x.textAlign = 'center';
+        x.font = fsd(11, 700);
+        x.fillStyle = o.load > 0.25 ? 'rgba(244,247,252,' + a + ')' : 'rgba(214,221,232,' + (a * 0.62) + ')';
+        x.fillText(ellip(o.wk.name, 14), o.X, o.Y - R * 0.62 - 10 * LBL);
+        x.font = fsz(8, 500);
+        x.fillStyle = 'rgba(168,176,190,' + (a * 0.78) + ')';
+        x.fillText((o.wk.calls.length ? o.wk.calls.length + ' 调用 · ' : '') + (o.wk.state || ''), o.X, o.Y - R * 0.62 + 1 * LBL);
+        x.textAlign = 'left';
       }
     });
 
-    const pw = Math.min(360, w * 0.30), ph = 92;
-    taskPlate(x, 30, box.bot - ph - 14, pw, ph, now, HF_CFG.accent);
-    const railW = Math.min(196, w * 0.14);
-    agentRail(x, 30, box.y + 4, railW, now.workers, Math.max(20, Math.min(30, (box.h - 70) / Math.max(1, now.workers.length))));
-    x.textAlign = 'right';
-    x.font = '500 9px ' + FONT; x.fillStyle = '#8d95a2';
-    x.fillText('调用 ' + now.calls.length + ' · 工具 ' + now.tools + ' · 事件 ' + now.events, w - 30, box.bot - 14);
+    x.textAlign = 'right'; x.font = fsz(9, 500); x.fillStyle = '#98a1af';
+    x.fillText('星云 ' + now.workers.length + ' · 调用 ' + now.calls.length + ' · 事件 ' + now.events, w - 30, box.bot - 14);
     x.textAlign = 'left';
-    sciFrame(x, box, HF_CFG.accent);
-    statStrip(x, Math.max(30, w - 590), 44, 560, now, HF_CFG.accent);
-    head(x, w, 'N E B U L A', '星云 · ' + now.workers.length + ' 云', now.liveCount + ' 活跃 · ' + ellip(now.title, 26));
+    modeFurniture(x, w, box, now, 'N E B U L A', '星云 · ' + now.workers.length + ' 云', 'left');
   }
 
   /* ============================================================
-     ORBIT 星轨 — the system is large: focus is the star, other
-     workers are planets, and every tool call is a moon / belt rock.
+     ORBIT 星轨 — every agent is its own star system in depth.
+     Moons are that agent's calls. Systems never link.
      ============================================================ */
-    function drawOrbital(x, w, h, dpr) {
+  function drawOrbital(x, w, h, dpr) {
     const now = modeNow();
     const box = modeBox(w, h);
-    const cx = w * 0.40, cy = box.y + box.h * 0.50;
-    const R = Math.min(w * 0.34, box.h * 0.68);
+    const P_RAD = sv('radius'), P_TILT = sv('tilt'), P_TAIL = sv('tail'), P_MOON = sv('moons'), P_SPD = sv('speed');
+    const cx = box.cx, cy = box.y + box.h * 0.50;
+    const sc = Math.min(w * 0.34, box.h * 0.70) * P_RAD;
     const bg = bgLayer('orbit', w, h, dpr, function (g) {
       stageBg(g, w, h, box, '#2f55b8');
-      const vg = g.createRadialGradient(cx, cy, R * 0.05, cx, cy, R * 2.4);
-      vg.addColorStop(0, hexA(HF_CFG.accent, gA(0.09)));
-      vg.addColorStop(0.45, 'rgba(8,10,16,.45)');
+      const vg = g.createRadialGradient(cx, cy, sc * 0.05, cx, cy, sc * 2.4);
+      vg.addColorStop(0, hexA(HF_CFG.accent, gA(0.07)));
+      vg.addColorStop(0.45, 'rgba(8,10,16,.42)');
       vg.addColorStop(1, 'rgba(0,0,0,0)');
       g.fillStyle = vg; g.fillRect(0, 0, w, h);
+      g.fillStyle = 'rgba(226,234,246,.45)';
+      for (let i = 0; i < 70; i++) {
+        const sx = ((i * 6151) % 1000) / 1000 * w, sy = ((i * 15485) % 1000) / 1000 * h;
+        g.globalAlpha = 0.18 + ((i * 13) % 5) / 9;
+        g.beginPath(); g.arc(sx, sy, ((i * 29) % 3) * 0.3 + 0.3, 0, Math.PI * 2); g.fill();
+      }
+      g.globalAlpha = 1;
     });
     x.drawImage(bg, 0, 0, w, h);
+    if (!now.workers.length) return;
 
-    const TILT = 0.44;
-    for (let i = 1; i <= 4; i++) {
-      x.beginPath(); x.ellipse(cx, cy, R * (0.26 + i * 0.19), R * (0.26 + i * 0.19) * TILT, 0, 0, Math.PI * 2);
-      x.strokeStyle = hexA(HF_CFG.accent, gA(0.16)); x.lineWidth = M_HAIR; x.stroke();
-    }
+    const cl = clusterLayout(now, box, { sc: sc, spin: 0.03 * P_SPD, max: 8, flat: 0.80, depth: 1.2, sx: 1.42, sy: 1.22 });
+    const TILT = 0.42 * P_TILT;
 
-    const load = now.focus ? now.focus.load : 0;
-    const others = now.workers.filter(function (wk) { return !now.focus || wk.id !== now.focus.id; }).slice(0, 6);
-    const bodies = others.map(function (wk, i) {
-      const ring = 0.45 + (i % 4) * 0.19;
-      const inc = 0.55 + (i % 3) * 0.18;
-      const sp = (HF_CFG.quiet ? 0 : (0.16 + (i % 3) * 0.05) * (i % 2 ? -1 : 1));
-      const ang = M_T * sp + i * 1.9;
-      const rx = R * ring, ry = rx * inc;
-      return { wk: wk, ang: ang, rx: rx, ry: ry, sp: sp, z: Math.sin(ang), pr: 4 + 6 * wk.load };
-    });
-    bodies.sort(function (a, b) { return a.z - b.z; });
+    cl.forEach(function (o) {
+      const k = o.k, a = fogA(k, 1);
+      const sysR = (o.focus ? 74 : 52) * k * P_RAD * (0.82 + 0.36 * o.load);
+      const rings = o.calls.length ? Math.min(3, Math.max(1, Math.round(o.calls.length / 2))) : 1;
+      for (let r = 1; r <= rings; r++) {
+        const rr = sysR * (0.44 + r * 0.30);
+        x.beginPath(); x.ellipse(o.X, o.Y, rr, rr * TILT, 0, 0, Math.PI * 2);
+        x.strokeStyle = hexA(o.color, a * (o.focus ? 0.26 : 0.15)); x.lineWidth = M_HAIR * LBL; x.stroke();
+      }
+      /* load gauge: this system's real load, drawn as a ring around the star */
+      loadArc(x, o.X, o.Y, sysR * 1.08, o.load, o.color, a, M_HAIR * 2.0 * LBL);
+      blitGlow(x, o.color, o.X, o.Y, sysR * (0.72 + 0.5 * o.load), a * (0.28 + 0.3 * o.load));
+      starSpike(x, o.X, o.Y, sysR * 0.34 * (0.6 + o.load), o.color, a * 0.7);
+      x.beginPath(); x.arc(o.X, o.Y, (3.6 + 4.8 * o.load) * k, 0, Math.PI * 2);
+      x.fillStyle = 'rgba(255,255,255,' + (a * 0.95) + ')'; x.fill();
+      if (o.live && !HF_CFG.quiet) {
+        const sp2 = (M_T * 1.6) % 6.283;
+        x.beginPath(); x.ellipse(o.X, o.Y, sysR * 0.34, sysR * 0.34 * TILT, 0, sp2, sp2 + 1.1);
+        x.strokeStyle = hexA(HF_CFG.accent, a * 0.9); x.lineWidth = M_HAIR * 2.4 * LBL; x.stroke();
+      }
 
-    function drawBody(b) {
-      const wp = b.wk;
-      const px = cx + Math.cos(b.ang) * b.rx, py = cy + Math.sin(b.ang) * b.ry;
-      const k = 0.72 + 0.42 * (b.z * 0.5 + 0.5);
-      const pr = b.pr * k;
-      if (!HF_CFG.quiet) {
-        for (let q = 1; q <= dens(11); q++) {
-          const aa = b.ang - q * 0.045 * (b.sp >= 0 ? 1 : -1);
-          x.beginPath(); x.arc(cx + Math.cos(aa) * b.rx, cy + Math.sin(aa) * b.ry, Math.max(0.4, pr * 0.5 - q * 0.16), 0, Math.PI * 2);
-          x.fillStyle = hexA(wp.color, fogA(k, (0.06 + 0.3 * wp.load) * (1 - q / 14))); x.fill();
+      const nM = Math.min(o.calls.length, Math.max(1, Math.round(6 * P_MOON)));
+      for (let ci = 0; ci < nM; ci++) {
+        const c = o.calls[ci];
+        const ringI = 1 + (ci % rings);
+        const mr = sysR * (0.44 + ringI * 0.30);
+        const dir = ci % 2 ? -1 : 1;
+        const spd = HF_CFG.quiet ? 0 : (0.22 + (ci % 3) * 0.06) * P_SPD * dir;
+        const ang = ((c.at || 0) % 628) / 100 + M_T * spd + ci * 1.7;
+        const mx = o.X + Math.cos(ang) * mr;
+        const my = o.Y + Math.sin(ang) * mr * TILT;
+        const mz = Math.sin(ang);
+        const kk = k * (0.82 + 0.28 * (mz * 0.5 + 0.5));
+        const pr = (1.9 + (c.idx === 0 ? 1.2 : 0) + Math.min(2.4, (c.ms || 0) / 900)) * kk;
+        if (P_TAIL > 0 && !HF_CFG.quiet) {
+          for (let q = 1; q <= Math.max(1, Math.round(5 * P_TAIL)); q++) {
+            const aa = ang - q * 0.07 * dir;
+            x.beginPath();
+            x.arc(o.X + Math.cos(aa) * mr, o.Y + Math.sin(aa) * mr * TILT, Math.max(0.35, pr * (0.55 - q * 0.07)), 0, Math.PI * 2);
+            x.fillStyle = hexA(c.cat.color, fogA(kk, 0.32 * (1 - q / 7))); x.fill();
+          }
+        }
+        if (mz > 0) blitGlow(x, c.cat.color, mx, my, pr * 4.4, fogA(kk, 0.26));
+        x.beginPath(); x.arc(mx, my, pr, 0, Math.PI * 2);
+        x.fillStyle = hexA(c.cat.color, fogA(kk, c.ok ? 0.95 : 0.55)); x.fill();
+        if (!c.ok) {
+          x.beginPath(); x.arc(mx, my, pr * 2.1, 0, Math.PI * 2);
+          x.strokeStyle = 'rgba(255,125,138,' + fogA(kk, 0.55) + ')'; x.lineWidth = M_HAIR * LBL; x.stroke();
+        }
+        if (ci === 0 && HF_CFG.labels && k > 0.8) {
+          x.textBaseline = 'middle'; x.textAlign = 'left'; x.font = fsz(8);
+          x.fillStyle = hexA(c.cat.color, fogA(kk, 0.9));
+          x.fillText(ellip(c.name, 12) + (durLabel(c) ? ' · ' + durLabel(c) : ''), mx + pr + 4 * LBL, my);
         }
       }
-      if (wp.load > 0.25) blitGlow(x, wp.color, px, py, pr * 4.4, fogA(k, 0.45));
-      x.beginPath(); x.arc(px, py, pr, 0, Math.PI * 2);
-      x.fillStyle = hexA(wp.color, fogA(k, 0.9)); x.fill();
-      x.beginPath(); x.arc(px, py, pr * 0.45, 0, Math.PI * 2);
-      x.fillStyle = 'rgba(255,255,255,' + fogA(k, 0.7) + ')'; x.fill();
-      if (HF_CFG.labels) {
-        x.textBaseline = 'top'; x.font = '700 8.5px ' + FONT;
-        x.fillStyle = hexA(wp.color, fogA(k, wp.load > 0.25 ? 0.9 : 0.45));
-        x.fillText(ellip(wp.name, 10), px + pr + 4, py - 8);
+
+      if (o.flash > 0) {
+        x.beginPath(); x.arc(o.X, o.Y, sysR * (0.5 + 1.3 * (1 - o.flash)), 0, Math.PI * 2);
+        x.strokeStyle = hexA('#ffffff', o.flash * 0.45 * a); x.lineWidth = M_HAIR * 1.6 * LBL; x.stroke();
       }
-      wp.calls.slice(0, 5).forEach(function (c, ci) {
-        const mrx = pr * 3.0 + ci * 7, mry = mrx * (0.55 + 0.15 * (ci % 2));
-        const ma = b.ang * 1.7 + ci * 2.1 + (HF_CFG.quiet ? 0 : M_T * 0.5);
-        const mx = px + Math.cos(ma) * mrx, my = py + Math.sin(ma) * mry;
-        x.beginPath(); x.arc(mx, my, (1.6 + (c.idx === 0 ? 0.9 : 0)) * k, 0, Math.PI * 2);
-        x.fillStyle = hexA(c.cat.color, fogA(k, 0.9)); x.fill();
-        if (c.idx === 0 && HF_CFG.labels) {
-          x.font = '600 7.5px ' + FONT; x.fillStyle = hexA(c.cat.color, fogA(k, 0.78));
-          x.fillText(ellip(c.name, 10), mx + 4, my - 3);
-        }
-      });
-    }
-
-    bodies.forEach(function (b) { if (b.z < 0) drawBody(b); });
-
-    blitGlow(x, now.agentColor || HF_CFG.accent, cx, cy, R * 0.34 * (1 + 0.05 * Math.sin(M_T * 2)), 0.55 + 0.2 * load);
-    x.beginPath(); x.arc(cx, cy, R * 0.075 + 6 * load, 0, Math.PI * 2);
-    x.fillStyle = '#f8fbff'; x.fill();
-    x.beginPath(); x.arc(cx, cy, R * 0.13 + 10 * load, 0, Math.PI * 2);
-    x.strokeStyle = hexA(now.agentColor || HF_CFG.accent, 0.5); x.lineWidth = M_HAIR * 1.5; x.stroke();
-    if (now.busy && !HF_CFG.quiet) {
-      const sp2 = (M_T * 1.5) % 6.283;
-      x.beginPath(); x.arc(cx, cy, R * 0.19, sp2, sp2 + 1.0);
-      x.strokeStyle = hexA(HF_CFG.accent, 0.85); x.lineWidth = M_HAIR * 2.4; x.stroke();
-    }
-    bodies.forEach(function (b) { if (b.z >= 0) drawBody(b); });
-
-    if (now.focus && now.focus.calls.length) {
-      now.focus.calls.slice(0, 9).forEach(function (c, i) {
-        const ba = i * 0.62 + (HF_CFG.quiet ? 0 : M_T * 0.07);
-        const brx = R * 1.02, bry = brx * TILT;
-        const bx = cx + Math.cos(ba) * brx, by = cy + Math.sin(ba) * bry;
-        const kk = 0.7 + 0.4 * (Math.sin(ba) * 0.5 + 0.5);
-        x.beginPath(); x.arc(bx, by, (c.idx === 0 ? 2.8 : 1.7) * kk, 0, Math.PI * 2);
-        x.fillStyle = hexA(c.cat.color, fogA(kk, c.idx === 0 ? 0.95 : 0.6)); x.fill();
-        if (c.idx === 0) blitGlow(x, c.cat.color, bx, by, 15, 0.5);
-      });
-    }
-
-    const pw = Math.min(400, w * 0.30), ph = 96;
-    taskPlate(x, Math.max(24, Math.min(w - pw - 24, cx - pw / 2)), box.bot - ph - 12, pw, ph, now, HF_CFG.accent, 18);
-    const railW = Math.min(310, w * 0.24), rx0 = w - railW - 30;
-    agentRail(x, rx0, box.y + 4, railW, now.workers, Math.max(22, Math.min(30, (box.h - 130) / Math.max(1, now.workers.length))));
-    x.font = '600 8px ' + FONT; x.fillStyle = 'rgba(180,188,201,.72)';
-    x.fillText('调用序列 / CALLS', rx0, box.bot - 104);
-    let yy = box.bot - 86;
-    now.calls.slice(0, 4).forEach(function (c) {
-      x.beginPath(); x.arc(rx0 + 3, yy + 5, 2.2, 0, Math.PI * 2);
-      x.fillStyle = hexA(c.cat.color, 0.9); x.fill();
-      x.font = '600 9px ' + FONT; x.fillStyle = c.ok ? 'rgba(214,221,232,.88)' : '#ff9aa4';
-      x.fillText(ellip(c.name, 15), rx0 + 11, yy);
-      x.textAlign = 'right'; x.font = '500 8px ' + FONT; x.fillStyle = 'rgba(184,192,204,.78)';
-      x.fillText(c.ms ? (c.ms >= 1000 ? (c.ms / 1000).toFixed(1) + 's' : Math.round(c.ms) + 'ms') : '', rx0 + railW, yy + 1);
-      x.textAlign = 'left';
-      yy += 17;
+      if (HF_CFG.labels && k > 0.78) {
+        /* alternate above / below so neighbouring systems never collide */
+        const below = o.i % 2 === 1;
+        x.textBaseline = below ? 'top' : 'alphabetic'; x.textAlign = 'center';
+        x.font = fsd(o.focus ? 11.5 : 10, 700);
+        x.fillStyle = o.load > 0.25 ? 'rgba(244,247,252,' + a + ')' : 'rgba(206,214,226,' + (a * 0.6) + ')';
+        x.fillText(ellip(o.wk.name, 16), o.X, below ? o.Y + sysR * (0.42 + 0.2 * TILT) + 10 * LBL : o.Y - sysR * (0.52 + 0.24 * TILT) - 8 * LBL);
+        x.textAlign = 'left';
+      }
     });
-    sciFrame(x, box, HF_CFG.accent);
-    statStrip(x, Math.max(30, w - 590), 44, 560, now, HF_CFG.accent);
-    head(x, w, 'O R B I T', '星轨 · ' + now.phase, now.workers.length + ' 天体 · ' + now.calls.length + ' 调用 · ' + ellip(now.title, 22));
+
+    x.textAlign = 'right'; x.font = fsz(9, 500); x.fillStyle = '#98a1af';
+    x.fillText('星系 ' + now.workers.length + ' · 卫星 ' + now.calls.length + ' · 速率 ' + (now.rate || 0), w - 30, box.bot - 14);
+    x.textAlign = 'left';
+    modeFurniture(x, w, box, now, 'O R B I T', '星轨 · ' + now.phase, 'bottom');
   }
 
   /* ============================================================
-     SYNAPSE 神经 — action potentials travel along myelinated
-     fibres; each firing carries a real tool call.
+     SYNAPSE 神经 — one neuron per agent, drawn in 3D. Dendrites and
+     the axon belong to that neuron alone; spikes are fired by real
+     tool calls, never by a decorative timer.
      ============================================================ */
-  const SYN = { nodes: [], fibers: [], key: '' };
-  function synBuild(w, h, box) {
-    const key = Math.round(box.w) + 'x' + Math.round(box.h) + ':' + (HF_CFG.density || 1);
-    if (SYN.key === key) return;
-    SYN.key = key;
-    const n = dens(46) + 8;
-    SYN.nodes = [];
-    for (let i = 0; i < n; i++) {
-      const a = i * 2.399963;
-      const rr = 0.18 + 0.78 * Math.sqrt((i + 0.5) / n);
-      SYN.nodes.push({
-        x: box.cx + Math.cos(a) * rr * box.w * 0.46,
-        y: box.cy + Math.sin(a) * rr * box.h * 0.44,
-        ph: (i * 1.37) % 6.283,
-        z: ((i * 37) % 17) / 17 * 2 - 1,
-        k: 1 - Math.abs(((i * 37) % 17) / 17 * 2 - 1) * 0.28
-      });
-    }
-    SYN.fibers = [];
-    for (let i = 0; i < SYN.nodes.length; i++) {
-      let best = [], worst = null;
-      for (let j = 0; j < SYN.nodes.length; j++) {
-        if (i === j) continue;
-        const dd = Math.hypot(SYN.nodes[i].x - SYN.nodes[j].x, SYN.nodes[i].y - SYN.nodes[j].y);
-        best.push({ j: j, d: dd });
-      }
-      best.sort(function (a, b) { return a.d - b.d; });
-      best.slice(0, 2).forEach(function (b) { if (i < b.j) SYN.fibers.push({ a: i, b: b.j }); });
-    }
-  }
   function drawGrid(x, w, h, dpr) {
     const now = modeNow();
     const box = modeBox(w, h);
-    synBuild(w, h, box);
-    const nodes = SYN.nodes, fibers = SYN.fibers;
-
+    const P_DEND = sv('dend'), P_SPD = sv('speed'), P_MYE = sv('myelin'), P_SPK = sv('spark');
+    const sc = Math.min(box.w * 0.30, box.h * 0.44);
     const bg = bgLayer('synapse', w, h, dpr, function (g) {
       stageBg(g, w, h, box, '#2f6cff');
-      blitGlow(g, '#131f3d', box.cx, box.cy, Math.max(w, h) * 0.42, 0.8);
-      blitGlow(g, HF_CFG.accent, box.cx, box.cy, Math.max(w, h) * 0.26, 0.07);
+      blitGlow(g, '#131f3d', box.cx, box.cy, Math.max(w, h) * 0.44, 0.75);
+      blitGlow(g, HF_CFG.accent, box.cx, box.cy, Math.max(w, h) * 0.24, 0.05);
     });
     x.drawImage(bg, 0, 0, w, h);
+    if (!now.workers.length) return;
 
-    const live = now.focus ? now.focus.load : 0;
-    const pace = 0.16 + 0.5 * Math.max(live, Math.min(1, (now.rate || 0) / 12));
+    const cl = clusterLayout(now, box, { sc: sc, spin: 0.026, max: 8, flat: 0.62, depth: 1.1, sx: 1.45, sy: 1.06 });
+    const spinA = HF_CFG.quiet ? 0 : M_T * 0.05;
+    const cA = Math.cos(spinA), sA = Math.sin(spinA);
 
-    /* fibres: axon + myelin sheaths + terminal boutons */
-    fibers.forEach(function (f) {
-      const A = nodes[f.a], B = nodes[f.b];
-      const fk = ((A.k || 1) + (B.k || 1)) * 0.5;
-      hline(x, A.x, A.y, B.x, B.y, 'rgba(150,168,205,' + gA(0.11 * fk) + ')', M_HAIR);
-      const segs = dens(4);
-      for (let s = 0; s < segs; s++) {
-        const t0 = (s + 0.15) / segs, t1 = (s + 0.85) / segs;
-        const x1 = A.x + (B.x - A.x) * t0, y1 = A.y + (B.y - A.y) * t0;
-        const x2 = A.x + (B.x - A.x) * t1, y2 = A.y + (B.y - A.y) * t1;
-        hline(x, x1, y1, x2, y2, 'rgba(170,190,225,' + gA(0.16) + ')', 2.6);
-      }
-    });
+    cl.forEach(function (o) {
+      const k = o.k, a = fogA(k, 1);
+      const somaR = (9 + 9 * o.load) * k;
+      const territory = somaR * (4.6 + 1.5 * P_DEND);
 
-    /* conduction: depolarisation wave + refractory tail */
-    const nPot = HF_CFG.quiet ? 0 : dens(6) + Math.round(6 * Math.max(live, Math.min(1, (now.rate || 0) / 10)));
-    for (let k = 0; k < nPot; k++) {
-      const fi = (k * 7 + Math.floor(M_T * 0.4)) % fibers.length;
-      const f = fibers[fi]; if (!f) continue;
-      const A = nodes[f.a], B = nodes[f.b];
-      const t = ((M_T * pace + k * 0.137) % 1);
-      const px = A.x + (B.x - A.x) * t, py = A.y + (B.y - A.y) * t;
-      const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy) || 1;
-      const ux = dx / L, uy = dy / L;
-      /* refractory tail behind the spike */
-      for (let s = 1; s <= 6; s++) {
-        const tt = t - s * 0.035;
-        if (tt < 0) continue;
-        const sx = A.x + dx * tt, sy = A.y + dy * tt;
-        hline(x, sx - ux * 3, sy - uy * 3, sx + ux * 3, sy + uy * 3,
-          hexA('#7fa8ff', gA(0.28 * (1 - s / 7))), 2.2);
-      }
-      blitGlow(x, '#cfe4ff', px, py, 16, 0.75);
-      x.beginPath(); x.arc(px, py, 2.6, 0, Math.PI * 2);
-      x.fillStyle = '#ffffff'; x.fill();
-      /* vesicle release at the terminal */
-      if (t > 0.9 && !HF_CFG.quiet) {
-        for (let v = 0; v < 3; v++) {
-          const va = Math.atan2(uy, ux) + (v - 1) * 0.5;
-          const vd = (t - 0.9) * 60;
-          x.beginPath(); x.arc(B.x + Math.cos(va) * (6 + vd), B.y + Math.sin(va) * (6 + vd), 1.4, 0, Math.PI * 2);
-          x.fillStyle = hexA(HF_CFG.accent, gA(0.5 * (1 - (t - 0.9) * 8))); x.fill();
+      /* membrane: this neuron's own territory, so "one cell per agent" is unmistakable */
+      const mg = x.createRadialGradient(o.X, o.Y, territory * 0.22, o.X, o.Y, territory);
+      mg.addColorStop(0, hexA(o.color, a * 0.045));
+      mg.addColorStop(0.74, hexA(o.color, a * (0.045 + 0.05 * o.load)));
+      mg.addColorStop(1, hexA(o.color, 0));
+      x.fillStyle = mg;
+      x.beginPath(); x.arc(o.X, o.Y, territory, 0, Math.PI * 2); x.fill();
+      x.beginPath(); x.arc(o.X, o.Y, territory, 0, Math.PI * 2);
+      x.strokeStyle = hexA(o.color, a * 0.11); x.lineWidth = M_HAIR * LBL; x.stroke();
+
+      /* dendritic arbor: tapered, two-level, depth-graded, kept inside this cell */
+      const arms = Math.max(4, Math.round(dens(6 * P_DEND) * (0.6 + 0.5 * k)));
+      for (let d = 0; d < arms; d++) {
+        const ang = (d / arms) * Math.PI * 2 + o.i * 0.7;
+        const lift = (((d * 53 + o.seed) % 7) / 7 - 0.5) * 0.9;
+        const len = territory * (0.50 + 0.24 * ((d * 37 + o.seed) % 11) / 11);
+        const p1 = rot3(Math.cos(ang) * len / sc, Math.sin(ang) * len / sc * 0.78, lift, cA, sA, 0, 0);
+        const EX = o.X + p1.x * sc, EY = o.Y + p1.y * sc;
+        const ek = k * (0.76 + 0.30 * (1 - Math.abs(lift)));
+        let px0 = o.X, py0 = o.Y;
+        for (let s = 1; s <= 3; s++) {
+          const tx = o.X + (EX - o.X) * (s / 3), ty = o.Y + (EY - o.Y) * (s / 3);
+          hline(x, px0, py0, tx, ty,
+            hexA(o.color, fogA(ek, (0.34 - 0.07 * s) * (0.45 + 0.75 * o.load))),
+            Math.max(M_HAIR * LBL, (3.6 - 0.85 * s) * ek * LBL));
+          px0 = tx; py0 = ty;
+        }
+        for (let b2 = 0; b2 < 2; b2++) {
+          const ba = ang + (b2 ? 0.62 : -0.62);
+          const bl = territory * 0.20;
+          const bx = EX + Math.cos(ba) * bl, by = EY + Math.sin(ba) * bl * 0.72;
+          hline(x, EX, EY, bx, by, hexA(o.color, fogA(ek, 0.17 * (0.45 + 0.7 * o.load))), M_HAIR * LBL);
+          x.beginPath(); x.arc(bx, by, Math.max(0.6, 1.4 * ek), 0, Math.PI * 2);
+          x.fillStyle = hexA(o.color, fogA(ek, 0.38 + 0.3 * o.load)); x.fill();
         }
       }
-      if (k === 0 && now.calls[0] && HF_CFG.labels) {
-        x.textBaseline = 'top'; x.font = '700 8px ' + FONT;
-        x.fillStyle = hexA(now.calls[0].cat.color, 0.85);
-        x.fillText(ellip(now.calls[0].name, 12), px + 9, py - 13);
-      }
-    }
 
-    /* somata: workers get a big neuron, others are interneurons */
-    nodes.forEach(function (nd, i) {
-      const isWorker = i < now.workers.length;
-      const wk = isWorker ? now.workers[i] : null;
-      const fire = 0.5 + 0.5 * Math.sin(M_T * (1.1 + 1.8 * (wk ? wk.load : 0)) + nd.ph);
-      const dk = nd.k || 1;
-      const base = (isWorker ? 5.5 + 5 * (wk ? wk.load : 0) : 2.4) * dk;
-      const col = isWorker ? wk.color : '#7f92b8';
-      x.beginPath();
-      /* dendrites */
-      const dn = isWorker ? dens(7) : 3;
-      for (let d = 0; d < dn; d++) {
-        const da = nd.ph + d * 2.399;
-        const dl = base * (2.2 + 0.8 * Math.sin(M_T * 0.9 + d));
-        hline(x, nd.x, nd.y, nd.x + Math.cos(da) * dl, nd.y + Math.sin(da) * dl, hexA(col, gA(0.22)), 1);
-      }
-      if (isWorker && wk.load > 0.2) blitGlow(x, col, nd.x, nd.y, base * 5, 0.3 + 0.3 * fire);
-      x.beginPath(); x.arc(nd.x, nd.y, base * (0.92 + 0.12 * fire), 0, Math.PI * 2);
-      x.fillStyle = hexA(col, (isWorker ? 0.8 : 0.4) * (0.5 + 0.5 * dk)); x.fill();
-      x.beginPath(); x.arc(nd.x, nd.y, base * 0.42, 0, Math.PI * 2);
-      x.fillStyle = isWorker ? 'rgba(255,255,255,.85)' : 'rgba(200,210,230,.35)'; x.fill();
-      if (isWorker && HF_CFG.labels) {
-        x.textBaseline = 'top'; x.font = '700 8.5px ' + FONT;
-        x.fillStyle = hexA(col, wk.load > 0.25 ? 0.9 : 0.45);
-        x.fillText(ellip(wk.name, 10), nd.x + base + 5, nd.y - base - 9);
-      }
-    });
-
-    const pw = Math.min(360, w * 0.30), ph = 92;
-    taskPlate(x, 30, box.bot - ph - 10, pw, ph, now, HF_CFG.accent);
-
-    x.textAlign = 'right';
-    x.font = '500 9px ' + FONT; x.fillStyle = '#8d95a2';
-    x.fillText('神经元 ' + nodes.length + ' · 突触 ' + fibers.length + ' · 调用 ' + now.calls.length + ' · 速率 ' + (now.rate || 0), w - 30, box.bot - 16);
-    x.textAlign = 'left';
-    sciFrame(x, box, HF_CFG.accent);
-    statStrip(x, Math.max(30, w - 590), 44, 560, now, HF_CFG.accent);
-    head(x, w, 'S Y N A P S E', '神经 · ' + now.phase, now.liveCount + ' 活跃 · ' + ellip(now.title, 24));
-  }
-
-  /* ============================================================
-     CASCADE 瀑布 — one channel per worker; each tool call is a
-     droplet that falls, then splashes in the basin.
-     ============================================================ */
-    function drawDashboard(x, w, h, dpr) {
-    const now = modeNow();
-    const box = modeBox(w, h);
-    const bg = bgLayer('cascade', w, h, dpr, function (g) {
-      stageBg(g, w, h, box, '#1f7fa8');
-      blitGlow(g, '#0e2438', w * 0.5, box.top, w * 0.62, 0.8);
-    });
-    x.drawImage(bg, 0, 0, w, h);
-
-    const ws = now.workers.slice(0, 7);
-    if (!ws.length) return;
-    const cols = ws.length;
-    const horizon = box.y + 40, floorY = box.bot - 54;
-    const vanishX = box.cx;
-
-    /* perspective floor: lines converge to a vanishing point, so the plane reads as depth */
-    for (let i = -7; i <= 7; i++) {
-      const fx = vanishX + i * (w * 0.11);
-      hline(x, vanishX + i * 6, horizon, fx, floorY + 26, 'rgba(120,190,225,' + (M_HAIR ? 0.10 : 0.1) + ')', M_HAIR);
-    }
-    for (let r = 1; r <= 5; r++) {
-      const tt = r / 5, yy = horizon + (floorY + 20 - horizon) * (tt * tt);
-      hline(x, 0, yy, w, yy, 'rgba(120,190,225,' + (0.05 + 0.05 * tt) + ')', M_HAIR);
-    }
-
-    const spanW = Math.min(w - 80, cols * 235);
-    const left = (w - spanW) / 2;
-    const colW = spanW / cols;
-
-    ws.forEach(function (wk, i) {
-      const cxp = left + colW * (i + 0.5);
-      const load = wk.load;
-      const col = wk.color;
-      const depth = 0.35 + 0.65 * (1 - Math.abs(i - (cols - 1) / 2) / Math.max(1, (cols - 1) / 2 || 1));
-      const top = horizon + 14 + (1 - depth) * 26;
-
-      hline(x, cxp, top - 4, cxp, floorY, hexA(col, gA(0.05 + 0.10 * load)), M_HAIR);
-      blitGlow(x, col, cxp, top, colW * 0.44, (0.16 + 0.34 * load) * depth);
-      blitGlow(x, col, cxp, floorY, colW * 0.40, (0.10 + 0.20 * load) * depth);
-
-      x.textAlign = 'center'; x.textBaseline = 'top';
-      x.font = '700 9px ' + FONT; x.fillStyle = hexA(col, (load > 0.25 ? 0.95 : 0.5) * depth + 0.1);
-      x.fillText(ellip(wk.name, 10), cxp, top - 22);
-      x.font = '500 8px ' + FONT; x.fillStyle = hexA(col, 0.45 * depth + 0.1);
-      x.fillText(wk.calls.length ? (wk.calls.length + ' 调用') : (wk.state || ''), cxp, top - 11);
-      x.textAlign = 'left';
-
-      const amb = dens(load > 0.4 ? 20 : 10);
-      for (let k = 0; k < amb; k++) {
-        const seed = (i * 13 + k * 7) % 89;
-        const ph = ((M_T * (0.22 + (seed % 5) * 0.02) * (0.6 + load) + seed * 0.37) % 1);
-        const y = top + ph * (floorY - top);
-        const spread = 0.35 + 0.65 * ph;
-        const xoff = Math.sin(seed + ph * 5) * colW * 0.14 * spread;
-        const len = (10 + (seed % 7) * 3.2) * spread;
-        const al = (0.14 + 0.3 * load) * Math.sin(Math.PI * ph) * depth;
-        x.strokeStyle = hexA(col, gA(al)); x.lineWidth = (seed % 3 === 0) ? 1 : M_HAIR;
-        x.beginPath(); x.moveTo(cxp + xoff, y); x.lineTo(cxp + xoff + Math.sin(seed) * 2, y + len); x.stroke();
+      /* axon: one per neuron, receding in depth, ending in terminal boutons */
+      const axAng = 0.46 + o.i * 0.09;
+      const axLen = territory * (0.92 + 0.30 * P_MYE);
+      const axX = o.X + Math.cos(axAng) * axLen, axY = o.Y + Math.sin(axAng) * axLen * 0.52;
+      const segs = P_MYE > 0 ? Math.max(2, Math.round(dens(5 * P_MYE))) : 0;
+      for (let s = 0; s <= segs; s++) {
+        const t0 = s / segs, t1 = (s + 0.72) / segs;
+        const wdt = (2.6 - 1.5 * t0) * k * LBL;
+        hline(x, o.X + (axX - o.X) * t0, o.Y + (axY - o.Y) * t0,
+              o.X + (axX - o.X) * Math.min(1, t1), o.Y + (axY - o.Y) * Math.min(1, t1),
+              hexA(s % 2 ? '#d6e6ff' : o.color, a * (0.26 - 0.08 * t0)), Math.max(M_HAIR * LBL, wdt));
       }
 
-      wk.calls.slice(0, 6).forEach(function (c, ci) {
-        const ph = ((M_T * (0.20 + (ci % 3) * 0.03) + ci * 0.23) % 1);
-        const y = top + ph * (floorY - top);
-        const spread = 0.4 + 0.6 * ph;
-        const dx = cxp + Math.sin(c.at * 0.001) * colW * 0.12 * spread;
-        const r = (3.4 + (c.idx === 0 ? 1.6 : 0)) * spread;
-        blitGlow(x, c.cat.color, dx, y, r * 3.4, (0.42 + 0.25 * (c.idx === 0 ? 1 : 0)) * depth);
-        x.beginPath();
-        x.moveTo(dx, y - r * 2.1);
-        x.quadraticCurveTo(dx + r, y - r * 0.2, dx, y + r * 0.9);
-        x.quadraticCurveTo(dx - r, y - r * 0.2, dx, y - r * 2.1);
-        x.fillStyle = hexA(c.cat.color, 0.92); x.fill();
-        if (c.idx === 0 && HF_CFG.labels && ph < 0.55) {
-          x.textAlign = 'left'; x.textBaseline = 'top';
-          x.font = '700 8px ' + FONT; x.fillStyle = hexA(c.cat.color, 0.92);
-          x.fillText(ellip(c.name, 11), dx + r + 4, y - 10);
-          if (c.ms) {
-            x.font = '500 7px ' + FONT; x.fillStyle = 'rgba(168,176,190,.62)';
-            x.fillText(Math.round(c.ms) + 'ms', dx + r + 4, y);
-          }
+      /* terminal boutons = this agent's real calls, one per call */
+      const nB = Math.min(o.calls.length, Math.max(0, Math.round(6 * P_SPK)));
+      for (let ci = 0; ci < nB; ci++) {
+        const c = o.calls[ci];
+        const ba = axAng + (ci - (nB - 1) / 2) * 0.34;
+        const bl = territory * (0.16 + 0.10 * ((ci * 29 + o.seed) % 5) / 5);
+        const bx = axX + Math.cos(ba) * bl, by = axY + Math.sin(ba) * bl * 0.7;
+        const br = (2.0 + Math.min(2.6, (c.ms || 0) / 900) + (c.idx === 0 ? 1.0 : 0)) * k;
+        blitGlow(x, c.cat.color, bx, by, br * 4.2, a * (0.30 + 0.24 * (c.idx === 0 ? 1 : 0.3)));
+        x.beginPath(); x.arc(bx, by, br, 0, Math.PI * 2);
+        x.fillStyle = hexA(c.cat.color, a * (c.ok ? 0.95 : 0.5)); x.fill();
+        if (!c.ok) {
+          x.beginPath(); x.arc(bx, by, br * 2.0, 0, Math.PI * 2);
+          x.strokeStyle = 'rgba(255,125,138,' + (a * 0.55) + ')'; x.lineWidth = M_HAIR * LBL; x.stroke();
         }
+        /* the logical link: bouton -> its own neuron, never to another agent */
+        hline(x, axX, axY, bx, by, hexA(c.cat.color, a * 0.22), M_HAIR * LBL);
+        if (ci === 0 && HF_CFG.labels && k > 0.78) {
+          x.textBaseline = 'top'; x.textAlign = 'left'; x.font = fsz(8.5);
+          x.fillStyle = hexA(c.cat.color, a * 0.95);
+          x.fillText(ellip(c.name, 15) + (durLabel(c) ? ' · ' + durLabel(c) : ''), bx + br + 5 * LBL, by - 4 * LBL);
+        }
+      }
+
+      /* spikes: fired by real activity only.
+           live tool  -> a train whose rate follows the real event rate
+           recent call-> one spike positioned by its true age
+           otherwise  -> nothing moves */
+      const spikes = [];
+      if (o.live && !HF_CFG.quiet) {
+        const rate = Math.max(0.4, Math.min(3, (now.rate || 0) / 6));
+        const n = Math.max(1, Math.round(2 * P_SPK));
+        for (let q = 0; q < n; q++) spikes.push({ t: ((M_T * rate * P_SPD + q / n) % 1), c: o.calls[0] || null });
+      }
+      o.calls.filter(function (c) { return (c.age || 99) < 4.5; })
+        .slice(0, Math.max(1, Math.round(3 * P_SPK)))
+        .forEach(function (c) { spikes.push({ t: Math.min(1, (c.age || 0) / 4.5), c: c }); });
+
+      const ux = axX - o.X, uy = axY - o.Y, L = Math.hypot(ux, uy) || 1;
+      spikes.forEach(function (sp) {
+        if (!(sp.t >= 0 && sp.t <= 1)) return;
+        const px2 = o.X + ux * sp.t, py2 = o.Y + uy * sp.t;
+        for (let s2 = 1; s2 <= 5; s2++) {
+          const tt = sp.t - s2 * 0.045;
+          if (tt < 0) continue;
+          const sx = o.X + ux * tt, sy = o.Y + uy * tt;
+          hline(x, sx - ux / L * 3.6, sy - uy / L * 3.6, sx + ux / L * 3.6, sy + uy / L * 3.6,
+            hexA('#8fb6ff', a * (0.36 * (1 - s2 / 6))), 2.6 * k * LBL);
+        }
+        blitGlow(x, '#dff0ff', px2, py2, 18 * k, a * 0.72);
+        x.beginPath(); x.arc(px2, py2, 2.8 * k, 0, Math.PI * 2);
+        x.fillStyle = 'rgba(255,255,255,' + a + ')'; x.fill();
       });
 
-      const fresh = wk.calls[0];
-      if (fresh && !HF_CFG.quiet && fresh.age < 6) {
-        const kk = 1 - fresh.age / 6;
-        for (let r2 = 0; r2 < 3; r2++) {
-          x.beginPath();
-          x.ellipse(cxp, floorY, colW * 0.08 + r2 * colW * 0.12 * (1 - kk), (2 + r2 * 3.4) * (1 - kk), 0, 0, Math.PI * 2);
-          x.strokeStyle = hexA(fresh.cat.color, gA(0.4 * kk * (1 - r2 / 3))); x.lineWidth = M_HAIR; x.stroke();
-        }
+      /* soma: shaded sphere with a nucleus, not a flat dot */
+      blitGlow(x, o.color, o.X, o.Y, somaR * (3.0 + 1.8 * o.load), a * (0.15 + 0.22 * o.load));
+      const gr = x.createRadialGradient(o.X - somaR * 0.34, o.Y - somaR * 0.38, somaR * 0.08, o.X, o.Y, somaR);
+      gr.addColorStop(0, 'rgba(255,255,255,' + (a * 0.66) + ')');
+      gr.addColorStop(0.40, hexA(o.color, a * (0.58 + 0.38 * o.load)));
+      gr.addColorStop(1, hexA(o.color, a * 0.13));
+      x.beginPath(); x.arc(o.X, o.Y, somaR, 0, Math.PI * 2); x.fillStyle = gr; x.fill();
+      x.beginPath(); x.arc(o.X + somaR * 0.16, o.Y + somaR * 0.14, somaR * 0.34, 0, Math.PI * 2);
+      x.fillStyle = hexA('#05070f', a * 0.35); x.fill();
+      if (o.flash > 0) {
+        x.beginPath(); x.arc(o.X, o.Y, somaR * (1.4 + 2.8 * (1 - o.flash)), 0, Math.PI * 2);
+        x.strokeStyle = 'rgba(255,255,255,' + (o.flash * 0.5 * a) + ')'; x.lineWidth = M_HAIR * 1.8 * LBL; x.stroke();
+      }
+      if (HF_CFG.labels) {
+        x.textBaseline = 'alphabetic'; x.textAlign = 'left';
+        x.font = fsd(11, 700);
+        x.fillStyle = o.load > 0.25 ? 'rgba(244,247,252,' + a + ')' : 'rgba(206,214,226,' + (a * 0.6) + ')';
+        x.fillText(ellip(o.wk.name, 16), o.X + somaR + 7 * LBL, o.Y - 2 * LBL);
+        x.font = fsz(8, 500); x.fillStyle = 'rgba(176,184,198,' + (a * 0.8) + ')';
+        x.fillText((o.wk.calls.length ? o.wk.calls.length + ' 调用 · ' : '') + (o.wk.state || ''), o.X + somaR + 7 * LBL, o.Y + 11 * LBL);
       }
     });
 
-    const pw = Math.min(400, w * 0.30), ph = 92;
-    taskPlate(x, (w - pw) / 2, box.y + 4, pw, ph, now, HF_CFG.accent, 17);
-    x.textAlign = 'right';
-    x.font = '500 9px ' + FONT; x.fillStyle = '#8d95a2';
-    x.fillText('通道 ' + cols + ' · 调用 ' + now.calls.length + ' · 速率 ' + (now.rate || 0), w - 30, box.bot - 8);
+    x.textAlign = 'right'; x.font = fsz(9, 500); x.fillStyle = '#98a1af';
+    x.fillText('神经元 ' + now.workers.length + ' · 调用 ' + now.calls.length + ' · 速率 ' + (now.rate || 0), w - 30, box.bot - 14);
     x.textAlign = 'left';
-    sciFrame(x, box, HF_CFG.accent);
-    statStrip(x, Math.max(30, w - 590), 44, 560, now, HF_CFG.accent);
-    head(x, w, 'C A S C A D E', '瀑布 · ' + cols + ' 流', now.liveCount + ' 活跃 · ' + ellip(now.title, 24));
+    modeFurniture(x, w, box, now, 'S Y N A P S E', '神经 · ' + now.phase, 'left');
   }
 
   /* ============================================================
-     AURORA 极光 — ribbons are workers; every call becomes a knot
-     of light travelling along its ribbon.
+     CASCADE 瀑布 — one channel per agent, laid out in depth.
+     Droplets are real calls; the ripple fires on the real landing.
+     ============================================================ */
+  function drawDashboard(x, w, h, dpr) {
+    const now = modeNow();
+    const box = modeBox(w, h);
+    const P_CH = Math.max(2, Math.round(sv('channels'))), P_DROP = sv('drop'), P_RIP = sv('ripple'), P_W = sv('width');
+    const bg = bgLayer('cascade', w, h, dpr, function (g) {
+      stageBg(g, w, h, box, '#1f7fa8');
+      blitGlow(g, '#0e2438', w * 0.5, box.top, w * 0.62, 0.75);
+    });
+    x.drawImage(bg, 0, 0, w, h);
+    const ws = now.workers.slice(0, P_CH);
+    if (!ws.length) return;
+    const cols = ws.length;
+    const horizon = box.y + 210, floorY = box.bot - 46;
+    const vanishX = box.cx;
+
+    for (let i = -8; i <= 8; i++) {
+      const fxp = vanishX + i * (w * 0.115);
+      hline(x, vanishX + i * 6, horizon, fxp, floorY + 30, 'rgba(140,206,240,0.16)', M_HAIR * LBL);
+    }
+    for (let r = 1; r <= 6; r++) {
+      const tt = r / 6, yy = horizon + (floorY + 24 - horizon) * (tt * tt);
+      hline(x, 0, yy, w, yy, 'rgba(140,206,240,' + (0.07 + 0.07 * tt) + ')', M_HAIR * LBL);
+    }
+    /* horizon glow: the plane the water lands on must read as a surface */
+    const hg = x.createLinearGradient(0, horizon - 26, 0, horizon + 30);
+    hg.addColorStop(0, 'rgba(120,190,225,0)');
+    hg.addColorStop(0.55, hexA(HF_CFG.accent, 0.10));
+    hg.addColorStop(1, 'rgba(120,190,225,0)');
+    x.fillStyle = hg; x.fillRect(0, horizon - 26, w, 56);
+    /* water surface: one continuous basin line + mist, so the floor reads as a real plane */
+    const surf = x.createLinearGradient(0, floorY - 36, 0, floorY + 18);
+    surf.addColorStop(0, 'rgba(140,206,240,0)');
+    surf.addColorStop(0.72, hexA(HF_CFG.accent, 0.07));
+    surf.addColorStop(1, 'rgba(140,206,240,0)');
+    x.fillStyle = surf; x.fillRect(0, floorY - 36, w, 54);
+    hline(x, 0, floorY, w, floorY, hexA(HF_CFG.accent, 0.24), M_HAIR * 1.4 * LBL);
+
+    const spanW = Math.min(w - 80, cols * 235 * P_W);
+    const left = (w - spanW) / 2;
+    const colW = spanW / cols;
+    const depthOf = function (i) {
+      const mid = (cols - 1) / 2;
+      const off = Math.abs(i - mid) / Math.max(1, mid || 1);
+      return 1 - 0.40 * off;
+    };
+
+    ws.forEach(function (wk, i) {
+      const dz = depthOf(i);
+      const kk = 0.64 + 0.5 * dz;
+      const cxp = left + colW * (i + 0.5);
+      const load = wk.load;
+      const col = wk.color || HF_CFG.accent;
+      const top = horizon + 14 + (1 - dz) * 34;
+      const a = fogA(kk, 1);
+      const flash = flashOf(wk.id);
+
+      /* channel mouth + falling sheet, both scaled by depth */
+      x.beginPath(); x.ellipse(cxp, top, colW * 0.20 * kk, colW * 0.05 * kk, 0, 0, Math.PI * 2);
+      x.strokeStyle = hexA(col, a * (0.30 + 0.3 * load)); x.lineWidth = M_HAIR * 1.4 * LBL; x.stroke();
+      const sheet = x.createLinearGradient(0, top, 0, floorY);
+      sheet.addColorStop(0, hexA(col, a * (0.10 + 0.16 * load)));
+      sheet.addColorStop(1, hexA(col, 0));
+      x.fillStyle = sheet;
+      x.fillRect(cxp - colW * 0.16 * kk, top, colW * 0.32 * kk, floorY - top);
+      blitGlow(x, col, cxp, floorY, colW * 0.42 * kk, a * (0.12 + 0.24 * load));
+
+      x.textAlign = 'center'; x.textBaseline = 'alphabetic';
+      x.font = fsd(10.5 * kk + 1, 700);
+      x.fillStyle = hexA(col, a * (load > 0.25 ? 0.98 : 0.55));
+      x.fillText(ellip(wk.name, 11), cxp, top - 12 * LBL);
+      x.font = fsz(8, 500); x.fillStyle = hexA(col, a * 0.55);
+      x.fillText(wk.calls.length ? (wk.calls.length + ' 调用') : (wk.state || ''), cxp, top - 2 * LBL);
+      x.textAlign = 'left';
+
+      const nD = Math.min(wk.calls.length, Math.max(1, Math.round(6 * P_DROP)));
+      for (let ci = 0; ci < nD; ci++) {
+        const c = wk.calls[ci];
+        const ph = callPhase(c, 26);
+        const y = top + ph * (floorY - top);
+        const spread = 0.4 + 0.6 * ph;
+        const dx = cxp + Math.sin(((c.at || 0) % 628) / 100) * colW * 0.12 * spread;
+        const r = (3.4 + (c.idx === 0 ? 1.7 : 0) + Math.min(2.2, (c.ms || 0) / 1100)) * spread * kk;
+        /* falling streak above the drop: shows direction and fills the column */
+        const sg = x.createLinearGradient(0, y - r * 8, 0, y);
+        sg.addColorStop(0, hexA(c.cat.color, 0));
+        sg.addColorStop(1, hexA(c.cat.color, a * 0.30));
+        x.fillStyle = sg;
+        x.fillRect(dx - r * 0.34, y - r * 8, r * 0.68, r * 8);
+        blitGlow(x, c.cat.color, dx, y, r * 3.6, a * (0.42 + 0.26 * (c.idx === 0 ? 1 : 0)));
+        x.beginPath();
+        x.moveTo(dx, y - r * 2.2);
+        x.quadraticCurveTo(dx + r, y - r * 0.2, dx, y + r * 0.95);
+        x.quadraticCurveTo(dx - r, y - r * 0.2, dx, y - r * 2.2);
+        x.fillStyle = hexA(c.cat.color, a * (c.ok ? 0.95 : 0.55)); x.fill();
+        if (!c.ok) {
+          x.beginPath(); x.arc(dx, y, r * 2.0, 0, Math.PI * 2);
+          x.strokeStyle = 'rgba(255,125,138,' + (a * 0.5) + ')'; x.lineWidth = M_HAIR * LBL; x.stroke();
+        }
+        if (ci === 0 && HF_CFG.labels && ph < 0.62) {
+          x.textAlign = 'left'; x.textBaseline = 'top'; x.font = fsz(8.5);
+          x.fillStyle = hexA(c.cat.color, a * 0.95);
+          x.fillText(ellip(c.name, 12), dx + r + 4 * LBL, y - 10 * LBL);
+          const dl = durLabel(c);
+          if (dl) { x.font = fsz(7.5, 500); x.fillStyle = 'rgba(190,198,210,' + (a * 0.7) + ')'; x.fillText(dl, dx + r + 4 * LBL, y); }
+        }
+      }
+
+      const fresh = wk.calls[0];
+      if (fresh && P_RIP > 0 && !HF_CFG.quiet && (fresh.age || 99) < 6) {
+        const k2 = 1 - fresh.age / 6;
+        const rN = Math.max(1, Math.round(3 * P_RIP));
+        for (let r2 = 0; r2 < rN; r2++) {
+          x.beginPath();
+          x.ellipse(cxp, floorY, (colW * 0.09 + r2 * colW * 0.13 * (1 - k2)) * kk, (2.4 + r2 * 3.6) * (1 - k2) * kk, 0, 0, Math.PI * 2);
+          x.strokeStyle = hexA(fresh.cat.color, a * (0.46 * k2 * (1 - r2 / (rN + 1)))); x.lineWidth = M_HAIR * LBL; x.stroke();
+        }
+      }
+      /* pool: the channel keeps a lit basin where its drops land */
+      const refl = x.createLinearGradient(0, floorY, 0, floorY + 40 * kk);
+      refl.addColorStop(0, hexA(col, a * (0.16 + 0.14 * load)));
+      refl.addColorStop(1, hexA(col, 0));
+      x.fillStyle = refl;
+      x.fillRect(cxp - colW * 0.15 * kk, floorY, colW * 0.30 * kk, 40 * kk);
+      x.beginPath(); x.ellipse(cxp, floorY, colW * 0.17 * kk, colW * 0.035 * kk, 0, 0, Math.PI * 2);
+      x.strokeStyle = hexA(col, a * (0.26 + 0.24 * load)); x.lineWidth = M_HAIR * 1.3 * LBL; x.stroke();
+      if (flash > 0) blitGlow(x, col, cxp, top + 12, colW * 0.5 * kk, flash * 0.5 * a);
+    });
+
+    x.textAlign = 'right'; x.font = fsz(9, 500); x.fillStyle = '#98a1af';
+    x.fillText('通道 ' + cols + ' · 调用 ' + now.calls.length + ' · 速率 ' + (now.rate || 0), w - 30, box.bot - 8);
+    x.textAlign = 'left';
+    modeFurniture(x, w, box, now, 'C A S C A D E', '瀑布 · ' + cols + ' 流', 'center');
+  }
+
+  /* ============================================================
+     AURORA 极光 — one ribbon per agent at its own depth. Knots are
+     that agent's calls; a new call ignites the ribbon.
      ============================================================ */
   function drawAurora(x, w, h, dpr) {
     const now = modeNow();
     const box = modeBox(w, h);
-
+    const P_BANDS = Math.max(2, Math.round(sv('bands'))), P_TH = sv('thick'), P_AMP = sv('amp'), P_KNOT = sv('knot'), P_SPD = sv('speed');
     const bg = bgLayer('aurora', w, h, dpr, function (g) {
       stageBg(g, w, h, box, '#2b3fa8');
       blitGlow(g, '#101a3a', w * 0.5, box.cy, w * 0.62, 0.7);
       blitGlow(g, '#1a1430', w * 0.22, box.cy + box.h * 0.2, w * 0.4, 0.4);
+      g.fillStyle = 'rgba(226,234,246,.4)';
+      for (let i = 0; i < 60; i++) {
+        const sx = ((i * 3571) % 1000) / 1000 * w, sy = ((i * 8191) % 1000) / 1000 * h;
+        g.globalAlpha = 0.15 + ((i * 7) % 5) / 10;
+        g.beginPath(); g.arc(sx, sy, ((i * 17) % 3) * 0.3 + 0.3, 0, Math.PI * 2); g.fill();
+      }
+      g.globalAlpha = 1;
+      /* ground plane: a horizon under the sky is what sells the depth */
+      const hz = g.createLinearGradient(0, box.bot - 150, 0, box.bot);
+      hz.addColorStop(0, 'rgba(5,8,18,0)');
+      hz.addColorStop(1, 'rgba(2,4,10,.88)');
+      g.fillStyle = hz; g.fillRect(0, box.bot - 150, w, 150);
+      g.fillStyle = hexA('#8fe3ff', 0.12); g.fillRect(0, box.bot - 151, w, 1);
     });
     x.drawImage(bg, 0, 0, w, h);
+    const ws = now.workers.slice(0, P_BANDS);
+    if (!ws.length) return;
+    const bands = ws.length;
+    const t = HF_CFG.quiet ? 0 : M_T * P_SPD;
+    const step = 20;
 
-    const ws = now.workers.slice(0, 6);
-    const bands = Math.max(3, ws.length);
-    const t = HF_CFG.quiet ? 0 : M_T;
+    /* far ribbons first */
+    const order = ws.map(function (wk, b) { return { wk: wk, b: b }; });
+    order.sort(function (A, B) { return (A.b % 2) - (B.b % 2); });
 
-    ws.forEach(function (wk, b) {
-      const zz = (b / Math.max(1, bands - 1)) * 2 - 1;
-      const kk = 1 / (1 + zz * 0.35);
-      const yBase = box.cy + (box.y + 56 + (box.h - 120) * ((b + 0.5) / bands) - box.cy) * (0.78 + 0.22 * kk) - zz * 12;
+    order.forEach(function (rec) {
+      const wk = rec.wk, b = rec.b;
+      const zz = bands === 1 ? 0 : (b / (bands - 1)) * 2 - 1;
+      const kk = 1 / (1 + zz * 0.42);
+      const a = fogA(kk, 1);
       const load = wk.load;
       const hue = wk.color || HF_CFG.accent;
-      const parallax = HF_CFG.quiet ? 0 : Math.sin(M_T * 0.11 + b) * 18 * zz;
-      const amp = (20 + 26 * load) * kk;
-      const thick = (26 + 40 * load) * kk;
+      const flash = flashOf(wk.id);
+      const yBase = box.y + 56 + (box.h - 120) * ((b + 0.5) / bands) - zz * 10;
+      const parallax = HF_CFG.quiet ? 0 : Math.sin(M_T * 0.11 + b) * 16 * zz;
+      const amp = (18 + 28 * load) * kk * P_AMP;
+      const thick = (26 + 44 * load) * kk * P_TH;
+      const yAt = function (px2) {
+        return yBase + Math.sin(px2 * 0.0040 + t * 0.45 + b * 1.1) * amp * 0.55
+          + Math.sin(px2 * 0.0011 + t * 0.2 + b) * amp;
+      };
 
-      const g2 = x.createLinearGradient(0, yBase - thick, 0, yBase + thick);
+      /* curtain: vertical striations make it read as aurora, not a flat band */
+      const g2 = x.createLinearGradient(0, yBase - thick, 0, yBase + thick * 1.5);
       g2.addColorStop(0, hexA(hue, 0));
-      g2.addColorStop(0.45, hexA(hue, gA((0.14 + 0.1 * load) * (0.5 + 0.5 * kk))));
-      g2.addColorStop(0.55, hexA(hue, gA((0.2 + 0.12 * load) * (0.5 + 0.5 * kk))));
+      g2.addColorStop(0.42, hexA(hue, a * ((0.14 + 0.11 * load) * (0.5 + 0.5 * kk))));
+      g2.addColorStop(0.56, hexA(hue, a * ((0.20 + 0.13 * load) * (0.5 + 0.5 * kk))));
       g2.addColorStop(1, hexA(hue, 0));
       x.beginPath();
-      x.moveTo(parallax, yBase);
-      for (let px = 0; px <= w; px += 20) {
-        x.lineTo(px, yBase + Math.sin(px * 0.0040 + t * 0.45 + b * 1.1) * amp * 0.55
-          + Math.sin(px * 0.0011 + t * 0.2 + b) * amp);
-      }
-      for (let px = w; px >= 0; px -= 20) {
-        x.lineTo(px, yBase + thick + Math.sin(px * 0.0040 + t * 0.45 + b * 1.1) * amp * 0.55
-          + Math.sin(px * 0.0011 + t * 0.2 + b) * amp);
-      }
+      x.moveTo(0, yAt(0));
+      for (let px2 = 0; px2 <= w; px2 += step) x.lineTo(px2, yAt(px2));
+      for (let px2 = w; px2 >= 0; px2 -= step) x.lineTo(px2, yAt(px2) + thick);
       x.closePath(); x.fillStyle = g2; x.fill();
-      x.beginPath();
-      for (let px = 0; px <= w; px += 20) {
-        const yy = yBase + Math.sin(px * 0.0040 + t * 0.45 + b * 1.1) * amp * 0.55
-          + Math.sin(px * 0.0011 + t * 0.2 + b) * amp;
-        if (px === 0) x.moveTo(px, yy); else x.lineTo(px, yy);
-      }
-      x.strokeStyle = hexA(hue, gA(0.22 + 0.2 * load)); x.lineWidth = 1.1; x.stroke();
 
-      /* knots = that worker's calls travelling along the ribbon */
-      wk.calls.slice(0, 7).forEach(function (c, ci) {
-        const prog = ((c.at * 0.00004 + t * (0.03 + 0.02 * load) + ci * 0.13) % 1);
-        const px = prog * w;
-        const yy = yBase + Math.sin(px * 0.0040 + t * 0.45 + b * 1.1) * amp * 0.55
-          + Math.sin(px * 0.0011 + t * 0.2 + b) * amp + thick * 0.35;
-        const r = c.idx === 0 ? 4.2 : 2.6;
-        blitGlow(x, c.cat.color, px, yy, r * (c.idx === 0 ? 6 : 3.4), c.idx === 0 ? 0.6 : 0.32);
-        x.beginPath(); x.arc(px, yy, r, 0, Math.PI * 2);
-        x.fillStyle = hexA(c.cat.color, 0.95); x.fill();
-        if (c.idx === 0 && HF_CFG.labels) {
-          x.textBaseline = 'top'; x.textAlign = 'left';
-          x.font = '700 8.5px ' + FONT; x.fillStyle = hexA(c.cat.color, 0.95);
-          x.fillText(ellip(c.name, 12), px + r + 5, yy - 10);
-          if (c.ms) {
-            x.font = '500 7.5px ' + FONT; x.fillStyle = 'rgba(165,172,184,.65)';
-            x.fillText(c.ms >= 1000 ? (c.ms / 1000).toFixed(1) + 's' : Math.round(c.ms) + 'ms', px + r + 5, yy + 1);
-          }
+      x.globalCompositeOperation = 'lighter';
+      const rays = Math.max(8, Math.round(dens(22) * kk));
+      for (let rI = 0; rI < rays; rI++) {
+        const px2 = (rI + 0.5) * (w / rays);
+        const ph = ((rI * 37 + b * 11) % 13) / 13;
+        const hh = thick * (0.5 + 0.9 * ph) * (0.6 + 0.6 * load);
+        const yy = yAt(px2);
+        const rg = x.createLinearGradient(0, yy - hh * 0.3, 0, yy + hh);
+        rg.addColorStop(0, hexA(hue, 0));
+        rg.addColorStop(0.5, hexA(hue, a * 0.10 * (0.4 + load)));
+        rg.addColorStop(1, hexA(hue, 0));
+        x.fillStyle = rg;
+        x.fillRect(px2 - 1.2 * kk, yy - hh * 0.3, 2.4 * kk, hh * 1.3);
+      }
+      x.globalCompositeOperation = 'source-over';
+
+      x.beginPath();
+      for (let px2 = 0; px2 <= w; px2 += step) { const yy = yAt(px2); if (px2 === 0) x.moveTo(px2, yy); else x.lineTo(px2, yy); }
+      x.strokeStyle = hexA(hue, a * (0.26 + 0.24 * load + flash * 0.4)); x.lineWidth = 1.2 * kk * LBL; x.stroke();
+
+      const nK = Math.min(wk.calls.length, Math.max(1, Math.round(7 * P_KNOT)));
+      for (let ci = 0; ci < nK; ci++) {
+        const c = wk.calls[ci];
+        const prog = callPhase(c, 90);
+        const px2 = prog * w;
+        const yy = yAt(px2) + thick * 0.35;
+        const r = (2.4 + Math.min(3.2, (c.ms || 0) / 850) + (c.idx === 0 ? 1.3 : 0)) * kk;
+        blitGlow(x, c.cat.color, px2, yy, r * 5.2, a * (0.32 + 0.3 * (c.idx === 0 ? 1 : 0.4)));
+        x.beginPath(); x.arc(px2, yy, r, 0, Math.PI * 2);
+        x.fillStyle = hexA(c.cat.color, a * (c.ok ? 0.95 : 0.5)); x.fill();
+        if (!c.ok) {
+          x.beginPath(); x.arc(px2, yy, r * 2, 0, Math.PI * 2);
+          x.strokeStyle = 'rgba(255,125,138,' + (a * 0.5) + ')'; x.lineWidth = M_HAIR * LBL; x.stroke();
         }
-      });
+        if (ci === 0 && HF_CFG.labels && kk > 0.82) {
+          x.textBaseline = 'middle'; x.textAlign = 'left'; x.font = fsz(8.5);
+          x.fillStyle = hexA(c.cat.color, a * 0.95);
+          x.fillText(ellip(c.name, 13) + (durLabel(c) ? ' · ' + durLabel(c) : ''), px2 + r + 5 * LBL, yy);
+        }
+      }
+
+      if (flash > 0) {
+        x.beginPath();
+        for (let px2 = 0; px2 <= w; px2 += step) { const yy = yAt(px2); if (px2 === 0) x.moveTo(px2, yy); else x.lineTo(px2, yy); }
+        x.strokeStyle = 'rgba(255,255,255,' + (flash * 0.5 * a) + ')'; x.lineWidth = 2.4 * kk * LBL; x.stroke();
+      }
 
       if (HF_CFG.labels) {
-        x.textBaseline = 'top'; x.textAlign = 'left';
-        x.font = '700 9px ' + FONT; x.fillStyle = hexA(hue, load > 0.25 ? 0.85 : 0.4);
-        x.fillText(ellip(wk.name, 11), 16, yBase - 14);
+        const lx = 30 + parallax * 0.2, ly = yBase - thick * 0.5;
+        /* scrim so the label never fights the ribbon behind it */
+        x.fillStyle = 'rgba(4,6,12,' + (a * 0.55) + ')';
+        x.fillRect(lx - 6 * LBL, ly - 12 * LBL, 150 * LBL, 27 * LBL);
+        x.textBaseline = 'alphabetic'; x.textAlign = 'left';
+        x.font = fsd(11 * kk + 1, 700);
+        x.fillStyle = load > 0.25 ? 'rgba(244,247,252,' + a + ')' : 'rgba(206,214,226,' + (a * 0.6) + ')';
+        x.fillText(ellip(wk.name, 16), lx, ly);
+        x.font = fsz(8, 500); x.fillStyle = 'rgba(176,184,198,' + (a * 0.8) + ')';
+        x.fillText((wk.calls.length ? wk.calls.length + ' 调用 · ' : '') + (wk.state || ''), lx, ly + 12 * LBL);
       }
     });
 
-    const pw = Math.min(380, w * 0.30), ph = 88;
-    taskPlate(x, 30, box.bot - ph - 14, pw, ph, now, HF_CFG.accent, 17);
-
-    x.textAlign = 'right';
-    x.font = '500 9px ' + FONT; x.fillStyle = '#8d95a2';
-    x.fillText('光带 ' + bands + ' · 调用 ' + now.calls.length + ' · 速率 ' + (now.rate || 0), w - 30, box.bot - 12);
+    x.textAlign = 'right'; x.font = fsz(9, 500); x.fillStyle = '#98a1af';
+    x.fillText('光带 ' + bands + ' · 调用 ' + now.calls.length + ' · 速率 ' + (now.rate || 0), w - 30, box.bot - 10);
     x.textAlign = 'left';
-    sciFrame(x, box, HF_CFG.accent);
-    statStrip(x, Math.max(30, w - 590), 44, 560, now, HF_CFG.accent);
-    head(x, w, 'A U R O R A', '极光 · ' + bands + ' 带', now.liveCount + ' 活跃 · ' + ellip(now.title, 24));
+    modeFurniture(x, w, box, now, 'A U R O R A', '极光 · ' + now.phase, 'center');
   }
 
-  /* ---------- frame driver ---------- */
   function drawModeFrame(now) {
     try {
       if (HF_MODE !== 'flow') {
@@ -1948,10 +2342,13 @@ function ingest(st) {
           }
 
           const tierNow = perfTier();
-          const dprMax = tierNow === 'gpu' ? 2 : tierNow === 'saver' ? 1 : 1.5;
-          M_HAIR = 1 / Math.max(1, Math.min(window.devicePixelRatio || 1, dprMax));
-          const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, dprMax)) * (M_QP < 0.6 ? 0.9 : 1);
+          /* clarity first: keep native resolution and let M_QP cut particle counts instead */
+          const dprMax = tierNow === 'gpu' ? 3 : tierNow === 'saver' ? 1.5 : 2;
+          const devDpr = window.devicePixelRatio || 1;
+          M_HAIR = 1 / Math.max(1, Math.min(devDpr, dprMax));
+          const dpr = Math.max(1, Math.min(devDpr, dprMax));
           const w = Math.max(10, c.clientWidth), h = Math.max(10, c.clientHeight);
+          LBL = Math.max(1, Math.min(1.7, w / 1440));
           if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
           const x = c.getContext('2d');
           const fx = ensureFX(w, h, dpr);
@@ -2016,7 +2413,18 @@ function ingest(st) {
       '.hfs-chk input{accent-color:var(--hp);cursor:pointer;margin:0}',
       '.hfs-btn{background:#12141a;border:1px solid #2b2f36;color:#b9bec7;font:600 9.5px ' + FONT + ';padding:5px 10px;',
       '  cursor:pointer;transition:.14s}',
-      '.hfs-btn:hover{border-color:#4a4f59;color:#fff}'
+      '.hfs-btn:hover{border-color:#4a4f59;color:#fff}',
+      /* the console must sit above every other layer, or the floating panels swallow the clicks */
+      '#cpanel{z-index:900 !important}',
+      '#cpanel.open{z-index:900 !important;display:flex}',
+      '#cpanel *{pointer-events:auto}',
+      '#hf-settings-btn{z-index:901 !important}',
+      '.hfs-pre{display:flex;gap:5px;flex-wrap:wrap;margin-top:2px}',
+      '.hfs-pre button{flex:1 1 auto;background:#12141a;border:1px solid #2b2f36;color:#b9bec7;',
+      '  font:600 9.5px ' + FONT + ';padding:5px 8px;cursor:pointer;transition:.14s;white-space:nowrap}',
+      '.hfs-pre button:hover{border-color:#4a4f59;color:#fff;background:#171a20}',
+      '.hfs-pre button.on{border-color:var(--hp);color:#fff;background:#181c23;box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}',
+      '.hfs-note{font:500 8.5px ' + FONT + ';color:#6b6f78;margin-top:6px;line-height:1.5}'
     ].join('');
     document.head.appendChild(st);
 
@@ -2068,6 +2476,89 @@ function ingest(st) {
       grid.appendChild(b);
     });
     secMode.appendChild(grid);
+
+    /* ---- 1b. per-style presets: one click, then fine-tune below ---- */
+    const secPre = SEC('风格预设 / PRESET', '一键套用');
+    const preWrap = document.createElement('div');
+    preWrap.className = 'hfs-pre';
+    secPre.appendChild(preWrap);
+
+    /* ---- 1c. per-style parameters: only the current style's knobs ---- */
+    const secStyle = SEC('风格参数 / STYLE', '仅当前风格');
+    const styWrap = document.createElement('div');
+    secStyle.appendChild(styWrap);
+    const styNote = document.createElement('div');
+    styNote.className = 'hfs-note';
+    secStyle.appendChild(styNote);
+
+    /* ---- 1d. post processing: shared by every style ---- */
+    const secPost = SEC('后期 / POST', '全风格通用');
+    const postWrap = document.createElement('div');
+    secPost.appendChild(postWrap);
+
+    let styRows = [], postRows = [];
+    function addSlider(parent, meta, getV, setV) {
+      const row = document.createElement('div');
+      row.className = 'hfs-row';
+      row.appendChild(document.createTextNode(meta.label));
+      const inp = document.createElement('input');
+      inp.type = 'range'; inp.min = String(meta.min); inp.max = String(meta.max); inp.step = String(meta.step);
+      const out = document.createElement('b');
+      const fmt = function (v) { return Number(v).toFixed(meta.step >= 1 ? 0 : 2); };
+      inp.value = String(getV()); out.textContent = fmt(getV());
+      inp.oninput = function () {
+        const v = parseFloat(inp.value);
+        if (!isFinite(v)) return;
+        setV(v); out.textContent = fmt(v); hfSaveStyle(); renderPresets();
+      };
+      row.appendChild(inp); row.appendChild(out);
+      parent.appendChild(row);
+      return { inp: inp, out: out, fmt: fmt, get: getV };
+    }
+    function presetMatch(p) {
+      const meta = STY_META[HF_MODE] || [];
+      const cur = HF_ST[HF_MODE] || {};
+      for (let i = 0; i < meta.length; i++) {
+        const have = cur[meta[i].k] == null ? meta[i].d : cur[meta[i].k];
+        const want = p.v[meta[i].k] == null ? meta[i].d : p.v[meta[i].k];
+        if (Math.abs(have - want) > 0.001) return false;
+      }
+      return true;
+    }
+    function renderPresets() {
+      const list = STY_PRESETS[HF_MODE] || [];
+      preWrap.textContent = '';
+      if (!list.length) return;
+      list.forEach(function (p, i) {
+        const b = document.createElement('button');
+        b.textContent = p.name;
+        if (presetMatch(p)) b.className = 'on';
+        b.onclick = function () { applyPreset(i); };
+        preWrap.appendChild(b);
+      });
+    }
+    function renderStyle() {
+      const meta = STY_META[HF_MODE] || [];
+      styWrap.textContent = ''; styRows = [];
+      meta.forEach(function (m) {
+        styRows.push(addSlider(styWrap, m,
+          function () { const s = HF_ST[HF_MODE]; return s && s[m.k] != null ? s[m.k] : m.d; },
+          function (v) { if (!HF_ST[HF_MODE]) HF_ST[HF_MODE] = {}; HF_ST[HF_MODE][m.k] = v; }));
+      });
+      const cur = MODE_LIST.filter(function (m) { return m.id === HF_MODE; })[0];
+      styNote.textContent = '当前风格：' + ((cur && cur.name) || HF_MODE) + ' · ' + meta.length + ' 项可调 · 参数只作用于本风格';
+      renderPresets();
+    }
+    function renderPost() {
+      postWrap.textContent = ''; postRows = [];
+      POST_META.forEach(function (m) {
+        postRows.push(addSlider(postWrap, m,
+          function () { return HF_POST[m.k] == null ? m.d : HF_POST[m.k]; },
+          function (v) { HF_POST[m.k] = v; }));
+      });
+    }
+    renderStyle(); renderPost();
+    window.__hfStyleSync = function () { renderStyle(); };
 
     /* ---- 2. accent colour ---- */
     const secColor = SEC('主色 / ACCENT', '点击改色');
@@ -2169,13 +2660,19 @@ function ingest(st) {
     rBtn.onclick = function () {
       HF_CFG.accent = '#8fe3ff'; HF_CFG.density = 1; HF_CFG.glow = 1;
       HF_CFG.labels = true; HF_CFG.quiet = false; HF_CFG.perf = 'auto';
-      hfSaveCfg(); syncControls(); applyAccentVar();
+      for (const k in HF_ST) delete HF_ST[k];
+      for (const k in HF_POST) delete HF_POST[k];
+      hfSaveCfg(); hfSaveStyle(); syncControls(); applyAccentVar();
+      renderStyle(); renderPost();
     };
     rRow.appendChild(rBtn);
     secPerf.appendChild(rRow);
 
     body.insertBefore(secPerf, body.firstChild);
     body.insertBefore(secFeel, body.firstChild);
+    body.insertBefore(secPost, body.firstChild);
+    body.insertBefore(secStyle, body.firstChild);
+    body.insertBefore(secPre, body.firstChild);
     body.insertBefore(secColor, body.firstChild);
     body.insertBefore(secMode, body.firstChild);
 
@@ -2195,6 +2692,9 @@ function ingest(st) {
       try { refreshPerfInfo(); } catch (e) {}
       applyAccentVar();
       grid.querySelectorAll('.hfs-mb').forEach(function (b) { b.classList.toggle('on', b.dataset.mode === HF_MODE); });
+      styRows.forEach(function (r) { const v = r.get(); r.inp.value = String(v); r.out.textContent = r.fmt(v); });
+      postRows.forEach(function (r) { const v = r.get(); r.inp.value = String(v); r.out.textContent = r.fmt(v); });
+      try { renderPresets(); } catch (e) {}
     }
     function setAccent(c, fromPicker) {
       HF_CFG.accent = c;
@@ -2224,25 +2724,27 @@ function ingest(st) {
     const t = clamp(Math.max(short / 2, running, ext), 0, 1);
     const errs = clamp(tot.errors || 0, 0, 40);
     AC_TARGET = t;
+    /* FLOW style params scale the upstream shot parameters */
+    const S_BEAM = sv('beam'), S_RING = sv('ring'), S_HAZE = sv('haze'), S_RUN = sv('runner');
     target = {
       tempo: 0.40 + 2.10 * t,
-      ringSpeed: 3.0 * t,
+      ringSpeed: 3.0 * t * S_RING,
       ringPause: 3.0 - 2.8 * t,
       dataFlicker: 4.0 * t,
-      webSpin: 1.5 * t,
+      webSpin: 1.5 * t * S_RING,
       webPulseAmp: 0.9 * t,
-      runnerCount: 620 * t,
-      runnerSpeed: 0.85 * t,
+      runnerCount: 620 * t * S_RUN,
+      runnerSpeed: 0.85 * t * S_RUN,
       cometPerBeat: 2.6 * t,
       cometBurst: 8 * t,
       cometTrickle: 2.5 * t,
-      beamBright: 2.4 * t,
-      beamGlow: 3.5 * t,
-      beamLen: 0.2 + 1.6 * t,
-      beamBounce: 2 * t,
+      beamBright: 2.4 * t * S_BEAM,
+      beamGlow: 3.5 * t * S_BEAM,
+      beamLen: (0.2 + 1.6 * t) * S_BEAM,
+      beamBounce: 2 * t * S_BEAM,
       dashBright: 2 * t,
-      hazeCount: 18 * t,
-      hazeBright: 2.4 * t,
+      hazeCount: 18 * t * S_HAZE,
+      hazeBright: 2.4 * t * S_HAZE,
       burstRate: 3.5 * t,
       burstSize: 3 * t,
       burstBright: 2.4 * t,
