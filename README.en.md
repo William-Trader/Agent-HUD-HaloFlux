@@ -76,6 +76,20 @@ Everything applies live, persists to `localStorage`, and one button restores fac
 > The console is rendered at `z-index:900` (its button at 901), so it always floats above the player, external-AI and
 > usage panels — it can no longer be covered by another layer.
 
+### Background & panels (customisable, unified)
+
+The settings console has a **BACKGROUND** section that makes the whole scene and the bottom info panels one colour world:
+
+| Control | Options | Effect |
+|---|---|---|
+| Background mode | ink / **follow accent** / tint / void | the scene base; "follow accent" dyes the whole background with the accent |
+| Background strength | 0–1 slider | how far the background is tinted |
+| Panel style | glass / solid / line | the bottom DOM panels' finish, matched to the scene |
+
+- Changing the accent now propagates to **background + panels + all six styles** at once (`applyTheme()` runs at boot, after the panels are built, and on every mode switch).
+- The bottom panels are no longer detached black boxes: same-family border, a thin accent hairline on top, optional backdrop blur.
+- Background changes rebuild the cached scene layer, so edits are live.
+
 ---
 
 ## 3. Clarity and performance

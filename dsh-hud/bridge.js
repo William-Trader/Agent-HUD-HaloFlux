@@ -426,10 +426,13 @@ function ingest(st) {
     const css = document.createElement('style');
     css.textContent = [
       '#dsh-ext,#dsh-usage{display:none !important}',
-      '#hf-bottom{display:block;padding:8px 12px 12px}',
+      '#hf-bottom{display:block;padding:8px 12px 12px;background:linear-gradient(180deg,transparent,var(--strip,rgba(3,4,10,.5)));border-top:1px solid var(--hair,rgba(143,227,255,.18))}',
       '#hf-main{display:grid;grid-template-columns:1.4fr 1.9fr 1.2fr 1.3fr !important;gap:8px;padding:0 !important}',
       '#hf-mini{display:grid;grid-template-columns:1.15fr 1fr 1.3fr 0.95fr 0.95fr 1.1fr !important;gap:8px;padding:0 !important;margin-top:8px}',
-      '#hf-bottom .p{background:var(--panel,#0e0f12);border:1px solid var(--line,#25282e);height:clamp(100px,11vh,136px);padding:7px 10px 6px;overflow:hidden;display:flex;flex-direction:column}',
+      '#hf-bottom .p{background:var(--panel,rgba(10,13,20,.72));border:1px solid var(--line,rgba(255,255,255,.09));border-top:1px solid var(--hair,rgba(143,227,255,.28));height:clamp(100px,11vh,136px);padding:7px 10px 6px;overflow:hidden;display:flex;flex-direction:column;border-radius:3px}',
+      '#hf-bottom[data-ps="glass"] .p{backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px)}',
+      '#hf-bottom[data-ps="solid"] .p{background:rgba(8,10,15,.96)}',
+      '#hf-bottom[data-ps="line"] .p{background:transparent}',
       '#hf-mini .p{height:clamp(100px,11vh,136px) !important;padding:7px 10px 6px !important}',
       '#hf-bottom .p h3{font-size:10px !important;letter-spacing:.08em !important;margin:0 0 4px !important;color:#e8eaee !important}',
       '#hf-mini .p h3{font-size:8.5px !important;margin-bottom:2px !important;color:#9aa0aa !important}',
@@ -488,6 +491,7 @@ function ingest(st) {
     setTimeout(() => { try { setParam('ringWidth', 1.72, true); } catch (e) {} }, 800);
     try { drawAdv = () => {}; drawDiff = () => {}; drawVal = () => {}; drawIdx = () => {}; } catch (e) {}
     setInterval(drawMini, 700);
+    applyTheme();
   }
 
   function canvasCtx(id) {
@@ -882,7 +886,7 @@ function ingest(st) {
     { id: 'aurora', name: '极光 AURORA' },
   ];
   const HF_CFG = (function () {
-    const d = { accent: '#8fe3ff', density: 1, labels: true, perf: 'balanced', glow: 0.6, quiet: false, colorMode: 'cat' };
+    const d = { accent: '#8fe3ff', density: 1, labels: true, perf: 'balanced', glow: 0.6, quiet: false, colorMode: 'cat', bgMode: 'ink', bgTint: 0.6, panelStyle: 'glass' };
     /* first run: pick a tier that matches the machine instead of assuming a GPU */
     try {
       const hw = navigator.hardwareConcurrency || 8;
@@ -892,6 +896,26 @@ function ingest(st) {
     try { return Object.assign(d, JSON.parse(localStorage.getItem('hf.cfg') || '{}')); } catch (e) { return d; }
   })();
   function hfSaveCfg() { try { localStorage.setItem('hf.cfg', JSON.stringify(HF_CFG)); } catch (e) {} }
+  /* theme the DOM panels to match the scene, so top (canvas) and bottom (panels)
+     are one colour world. Callable any time; safe before the panels exist. */
+  function applyTheme() {
+    try {
+      const acc = HF_CFG.accent, mode = HF_CFG.bgMode || 'ink', tint = HF_CFG.bgTint == null ? 0.6 : HF_CFG.bgTint;
+      document.documentElement.style.setProperty('--hp', acc);
+      const hb = document.getElementById('hf-bottom');
+      if (!hb) return;
+      hb.setAttribute('data-ps', HF_CFG.panelStyle || 'glass');
+      let panel, line, hair, strip;
+      if (mode === 'accent') { panel = hexA(acc, 0.10 + 0.12 * tint); hair = hexA(acc, 0.42); line = hexA(acc, 0.22); strip = hexA(mixHex('#03040a', acc, 0.30 * tint), 0.62); }
+      else if (mode === 'void') { panel = 'rgba(6,8,14,.70)'; hair = hexA(acc, 0.22); line = 'rgba(255,255,255,.07)'; strip = 'rgba(2,3,8,.5)'; }
+      else if (mode === 'tint') { panel = hexA(acc, 0.06); hair = hexA(acc, 0.30); line = 'rgba(255,255,255,.09)'; strip = 'rgba(3,5,11,.55)'; }
+      else { panel = 'rgba(10,13,20,.72)'; hair = hexA(acc, 0.30); line = 'rgba(255,255,255,.09)'; strip = 'rgba(3,4,10,.55)'; }
+      hb.style.setProperty('--panel', panel);
+      hb.style.setProperty('--line', line);
+      hb.style.setProperty('--hair', hair);
+      hb.style.setProperty('--strip', strip);
+    } catch (e) {}
+  }
 
   /* ---------- per-style parameters: every mode gets its own tunables ---------- */
   const STY_META = {
@@ -1005,7 +1029,7 @@ function ingest(st) {
     const s = HF_ST[HF_MODE] || {};
     let out = '';
     for (let i = 0; i < m.length; i++) out += (s[m[i].k] == null ? m[i].d : s[m[i].k]) + ',';
-    return out + '|' + pv('bloom') + pv('vignette') + pv('grain') + pv('scan') + '|' + (HF_CFG.colorMode || 'cat') + '|' + (HF_CFG.accent || '');
+    return out + '|' + pv('bloom') + pv('vignette') + pv('grain') + pv('scan') + '|' + (HF_CFG.colorMode || 'cat') + '|' + (HF_CFG.accent || '') + '|' + (HF_CFG.bgMode || 'ink') + '|' + (HF_CFG.bgTint == null ? 0.6 : HF_CFG.bgTint);
   }
   function applyPreset(i) {
     const list = STY_PRESETS[HF_MODE] || [];
@@ -1064,6 +1088,7 @@ function ingest(st) {
     if (isFlow) { try { resizeAll(); } catch (e) {} }
     try { document.body.dataset.hfMode = HF_MODE; } catch (e) {}
     document.querySelectorAll('.hf-mode-btn,.hfs-mb').forEach(function (b) { b.classList.toggle('on', b.dataset.mode === HF_MODE); });
+    try { applyTheme(); } catch (e) {}
     /* the style console follows the selected mode */
     try { if (window.__hfStyleSync) window.__hfStyleSync(); } catch (e) {}
   }
@@ -1238,17 +1263,39 @@ function ingest(st) {
     return c;
   }
   /* graded ink + key light: the scene must carry light before any post FX reads */
+  /* the whole scene background is customisable and can follow the accent,
+     so the canvas and the DOM panels below share one colour world */
   function stageBg(g, w, h, box, hue) {
+    const mode = HF_CFG.bgMode || 'ink';
+    const tint = HF_CFG.bgTint == null ? 0.6 : HF_CFG.bgTint;
+    const acc = HF_CFG.accent;
+    let top, mid, bot, key;
+    if (mode === 'accent') {
+      top = mixHex('#0a0e1a', acc, 0.36 * tint);
+      mid = mixHex('#070a13', acc, 0.24 * tint);
+      bot = mixHex('#03040a', acc, 0.12 * tint);
+      key = mixHex(hue, acc, 0.55);
+    } else if (mode === 'tint') {
+      top = mixHex('#0a0e1a', acc, 0.16 * tint);
+      mid = mixHex('#070a13', acc, 0.10 * tint);
+      bot = '#03040a';
+      key = hue;
+    } else if (mode === 'void') {
+      top = '#06070d'; mid = '#04050a'; bot = '#020206';
+      key = mixHex(hue, '#000000', 0.45);
+    } else {
+      top = '#0a0e1a'; mid = '#070a13'; bot = '#03040a'; key = hue;
+    }
     const bg = g.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0, '#0a0e1a');
-    bg.addColorStop(0.45, '#070a13');
-    bg.addColorStop(1, '#03040a');
+    bg.addColorStop(0, top);
+    bg.addColorStop(0.45, mid);
+    bg.addColorStop(1, bot);
     g.fillStyle = bg; g.fillRect(0, 0, w, h);
-    blitGlow(g, hue, w * 0.5, box.y + box.h * 0.40, Math.max(w, h) * 0.52, 0.32);
-    blitGlow(g, '#0d1a33', w * 0.18, box.bot, Math.max(w, h) * 0.34, 0.5);
+    blitGlow(g, key, w * 0.5, box.y + box.h * 0.40, Math.max(w, h) * 0.52, mode === 'void' ? 0.16 : 0.30);
+    blitGlow(g, mode === 'accent' ? mixHex('#0d1a33', acc, 0.4) : '#0d1a33', w * 0.18, box.bot, Math.max(w, h) * 0.34, mode === 'void' ? 0.34 : 0.46);
     const hz = g.createLinearGradient(0, box.bot - 110, 0, box.bot + 40);
     hz.addColorStop(0, 'rgba(0,0,0,0)');
-    hz.addColorStop(1, hexA(hue, 0.13));
+    hz.addColorStop(1, hexA(key, mode === 'void' ? 0.06 : 0.12));
     g.fillStyle = hz; g.fillRect(0, box.bot - 110, w, 150);
   }
 
@@ -1534,6 +1581,7 @@ function ingest(st) {
     for (let i = 0; i < n; i++) {
       const wk = ws[i];
       const focus = !!(now.focus && wk.id === now.focus.id);
+      const seed = hashStr(wk.id);
       const t = n === 1 ? 0.5 : (i + 0.5) / n;
       const a = i * 2.399963 - Math.PI / 2;
       const yz = (1 - 2 * t) * (opt.flat == null ? 0.82 : opt.flat);
@@ -1549,13 +1597,21 @@ function ingest(st) {
       if (opt.sy && opt.sy !== 1) P.y = box.cy + (P.y - box.cy) * opt.sy;
       /* keep every system inside the usable stage: nothing may be clipped by the
          right-hand worker rail or by the top/bottom furniture */
+      /* each agent breathes on its own slow clock: the field never looks frozen,
+         and dormant agents stay put so the layout still reads as stable */
+      if (!wk.dormant && !HF_CFG.quiet) {
+        P.x += Math.sin(M_T * 0.11 + seed * 0.0011) * 12 * (0.4 + 0.6 * wk.load);
+        P.y += Math.cos(M_T * 0.09 + seed * 0.0017) * 9 * (0.4 + 0.6 * wk.load);
+      }
       const padL = opt.padL == null ? 96 : opt.padL;
       const padR = opt.padR == null ? 372 : opt.padR;
+      /* padB keeps clusters clear of the per-style readout along the bottom */
+      const padB = opt.padB == null ? 168 : opt.padB;
       P.x = Math.max(padL, Math.min(box.w - padR, P.x));
-      P.y = Math.max(box.top + 52, Math.min(box.bot - 58, P.y));
+      P.y = Math.max(box.top + 52, Math.min(box.bot - padB, P.y));
       out.push({
         wk: wk, i: i, n: n, focus: focus, X: P.x, Y: P.y, k: P.k, z: p.z,
-        calls: wk.calls, load: wk.load, dormant: !!wk.dormant, seed: hashStr(wk.id),
+        calls: wk.calls, load: wk.load, dormant: !!wk.dormant, seed: seed,
         color: agentCol(wk), col: actCol(wk), flash: flashOf(wk.id),
         live: !!(now.focus && now.focus.id === wk.id && now.liveTool)
       });
@@ -1760,7 +1816,7 @@ function ingest(st) {
     const accent = HF_CFG.accent;
     const R = 40 * LBL;
     const cx = w * 0.5, cy = box.bot - R - 22 * LBL;
-    blitGlow(x, d.color, cx, cy, R * 1.5, 0.20 + 0.22 * d.ac);
+    blitGlow(x, d.color, cx, cy, R * 1.35, 0.08 + 0.10 * d.ac);
     /* three concentric gauges, each a real number */
     const rings = [
       { r: 1.00, frac: Math.min(1, d.step / 40), col: accent, lw: 2.4, lab: 'STEP ' + d.step },
@@ -1788,9 +1844,9 @@ function ingest(st) {
       blitGlow(x, '#ffffff', px2, py2, 12 * LBL, 0.6);
     }
     /* hub: the star of the current system */
-    starSpike(x, cx, cy, R * 0.34 * (0.7 + 0.5 * d.ac), '#ffffff', 0.6);
-    x.beginPath(); x.arc(cx, cy, (3.4 + 2.6 * d.ac) * LBL, 0, Math.PI * 2);
-    x.fillStyle = '#ffffff'; x.fill();
+    starSpike(x, cx, cy, R * 0.26 * (0.6 + 0.4 * d.ac), '#ffffff', 0.32);
+    x.beginPath(); x.arc(cx, cy, (2.4 + 1.6 * d.ac) * LBL, 0, Math.PI * 2);
+    x.fillStyle = 'rgba(255,255,255,.82)'; x.fill();
 
     /* leader line out to a real glass slab, so the readout never floats on the rings */
     const la = -Math.PI * 0.78;
@@ -1819,12 +1875,6 @@ function ingest(st) {
       x.font = fsz(8, 500); x.fillStyle = 'rgba(186,194,206,.85)';
       x.fillText(rg.lab, cx + R * 1.5 + 14 * LBL, yy + 3 * LBL);
     });
-    /* the running system gets an explicit focus marker */
-    if (now.focus) {
-      x.textAlign = 'center'; x.font = fsz(8, 600); x.fillStyle = hexA(accent, 0.85);
-      x.fillText('当前焦点', cx, cy + R * 1.32);
-      x.textAlign = 'left';
-    }
   }
 
   /* ============================================================
@@ -1841,15 +1891,16 @@ function ingest(st) {
       for (let i = 0; i < cl.length; i++) if (cl[i].focus) { host = cl[i]; break; }
       if (!host) host = cl[cl.length - 1];
     }
-    const pw = Math.min(400, w * 0.26), ph = 86 * LBL;
+    const pw = Math.min(470, w * 0.30), ph = 96 * LBL;
     let px, py, ax, ay;
     if (host) {
-      const right = host.X < w * 0.6;
-      px = right ? host.X + 96 * LBL : host.X - 96 * LBL - pw;
+      const right = host.X < w * 0.55;
+      px = right ? host.X + 104 * LBL : host.X - 104 * LBL - pw;
       py = Math.max(box.y + 8, Math.min(box.bot - ph - 8, host.Y - ph * 0.4));
       ax = host.X; ay = host.Y;
     } else { px = 30; py = box.bot - ph - 14; ax = px; ay = py; }
-    px = Math.max(20, Math.min(w - pw - 380, px));
+    /* keep the whole plaque on screen and clear of the right-hand rail */
+    px = Math.max(20, Math.min(w - pw - 344, px));
 
     /* axon branch from the soma to the plaque, with travelling spikes */
     const ex = px < ax ? px + pw : px;
@@ -1869,12 +1920,16 @@ function ingest(st) {
     x.textBaseline = 'top'; x.textAlign = 'left';
     x.font = fsz(8, 600); x.fillStyle = hexA(d.color, 0.95);
     x.fillText(d.label + ' · ' + ellip(d.agent, 14), px + 12 * LBL, py + 9 * LBL);
-    x.font = fsd(16, 700); x.fillStyle = '#ffffff';
-    x.fillText(ellip(d.tool || '—', 20), px + 12 * LBL, py + 22 * LBL);
-    x.font = fsz(8.5, 500); x.fillStyle = 'rgba(178,186,198,.88)';
-    x.fillText(ellip(d.args || d.title || '', 34), px + 12 * LBL, py + 44 * LBL);
+    x.font = fsd(17, 700); x.fillStyle = '#ffffff';
+    x.fillText(ellip(d.tool || '—', 26), px + 12 * LBL, py + 22 * LBL);
+    x.font = fsz(9, 500); x.fillStyle = 'rgba(186,194,206,.92)';
+    x.fillText(ellip(d.args || d.title || '', 46), px + 12 * LBL, py + 45 * LBL);
+    if (d.title && d.args) {
+      x.font = fsz(8, 500); x.fillStyle = 'rgba(150,158,170,.82)';
+      x.fillText(ellip(d.title, 46), px + 12 * LBL, py + 60 * LBL);
+    }
     /* raster: the last real calls as ticks, height = duration, red = failed */
-    const rx0 = px + 12 * LBL, ry0 = py + ph - 20 * LBL, rw = pw - 24 * LBL;
+    const rx0 = px + 12 * LBL, ry0 = py + ph - 18 * LBL, rw = pw - 24 * LBL;
     x.fillStyle = 'rgba(255,255,255,.08)'; x.fillRect(rx0, ry0 + 8 * LBL, rw, M_HAIR * LBL);
     const n = Math.min(18, now.calls.length);
     const maxms = Math.max(1, now.calls.slice(0, n).reduce(function (m, c) { return Math.max(m, c.ms || 0); }, 1));
@@ -1931,7 +1986,7 @@ function ingest(st) {
       x.fillRect(gx + gw - tl, ty, tl, Math.max(1.2, 1.6 * LBL));
     }
     /* floating tag rides the water line */
-    const tw = Math.min(360, w * 0.22), th = 58 * LBL;
+    const tw = Math.min(236, w * 0.15), th = 60 * LBL;
     const tx = gx + gw + 14 * LBL, ty2 = Math.max(gy, Math.min(gy + gh - th, gy + gh - wh - th * 0.5));
     hline(x, gx + gw, gy + gh - wh, tx, ty2 + th * 0.5, hexA(accent, 0.4), M_HAIR * 1.2 * LBL);
     glassSlab(x, tx, ty2, tw, th, accent, 1);
@@ -2431,7 +2486,7 @@ function ingest(st) {
       }
 
       /* soma: shaded sphere with a nucleus, not a flat dot */
-      blitGlow(x, o.col, o.X, o.Y, somaR * (3.0 + 1.8 * o.load), a * (0.15 + 0.22 * o.load));
+      blitGlow(x, o.col, o.X, o.Y, somaR * (2.2 + 1.1 * o.load), a * (0.10 + 0.15 * o.load));
       const gr = x.createRadialGradient(o.X - somaR * 0.34, o.Y - somaR * 0.38, somaR * 0.08, o.X, o.Y, somaR);
       gr.addColorStop(0, 'rgba(255,255,255,' + (a * 0.66) + ')');
       gr.addColorStop(0.40, hexA(o.col, a * (0.58 + 0.38 * o.load)));
@@ -2468,55 +2523,57 @@ function ingest(st) {
     const now = modeNow();
     const box = modeBox(w, h);
     const P_CH = Math.max(2, Math.round(sv('channels'))), P_DROP = sv('drop'), P_RIP = sv('ripple'), P_W = sv('width');
+    const horizon = box.y + 210, floorY = box.bot - 46;
+    const vanishX = box.cx;
+    /* the perspective floor, horizon glow and water surface are identical every frame:
+       bake them into the cached background instead of ~15 strokes + 3 gradients per tick */
     const bg = bgLayer('cascade', w, h, dpr, function (g) {
       stageBg(g, w, h, box, '#1f7fa8');
       blitGlow(g, '#0e2438', w * 0.5, box.top, w * 0.62, 0.75);
+      for (let i = -8; i <= 8; i++) {
+        const fxp = vanishX + i * (w * 0.115);
+        hline(g, vanishX + i * 6, horizon, fxp, floorY + 30, 'rgba(140,206,240,0.16)', M_HAIR * LBL);
+      }
+      for (let r = 1; r <= 6; r++) {
+        const tt = r / 6, yy = horizon + (floorY + 24 - horizon) * (tt * tt);
+        hline(g, 0, yy, w, yy, 'rgba(140,206,240,' + (0.07 + 0.07 * tt) + ')', M_HAIR * LBL);
+      }
+      const hg = g.createLinearGradient(0, horizon - 26, 0, horizon + 30);
+      hg.addColorStop(0, 'rgba(120,190,225,0)');
+      hg.addColorStop(0.55, hexA(HF_CFG.accent, 0.10));
+      hg.addColorStop(1, 'rgba(120,190,225,0)');
+      g.fillStyle = hg; g.fillRect(0, horizon - 26, w, 56);
+      const surf = g.createLinearGradient(0, floorY - 36, 0, floorY + 18);
+      surf.addColorStop(0, 'rgba(140,206,240,0)');
+      surf.addColorStop(0.72, hexA(HF_CFG.accent, 0.07));
+      surf.addColorStop(1, 'rgba(140,206,240,0)');
+      g.fillStyle = surf; g.fillRect(0, floorY - 36, w, 54);
+      hline(g, 0, floorY, w, floorY, hexA(HF_CFG.accent, 0.24), M_HAIR * 1.4 * LBL);
     });
     x.drawImage(bg, 0, 0, w, h);
     const ws = now.workers.slice(0, P_CH);
     if (!ws.length) return;
     const cols = ws.length;
-    const horizon = box.y + 210, floorY = box.bot - 46;
-    const vanishX = box.cx;
 
-    for (let i = -8; i <= 8; i++) {
-      const fxp = vanishX + i * (w * 0.115);
-      hline(x, vanishX + i * 6, horizon, fxp, floorY + 30, 'rgba(140,206,240,0.16)', M_HAIR * LBL);
-    }
-    for (let r = 1; r <= 6; r++) {
-      const tt = r / 6, yy = horizon + (floorY + 24 - horizon) * (tt * tt);
-      hline(x, 0, yy, w, yy, 'rgba(140,206,240,' + (0.07 + 0.07 * tt) + ')', M_HAIR * LBL);
-    }
-    /* horizon glow: the plane the water lands on must read as a surface */
-    const hg = x.createLinearGradient(0, horizon - 26, 0, horizon + 30);
-    hg.addColorStop(0, 'rgba(120,190,225,0)');
-    hg.addColorStop(0.55, hexA(HF_CFG.accent, 0.10));
-    hg.addColorStop(1, 'rgba(120,190,225,0)');
-    x.fillStyle = hg; x.fillRect(0, horizon - 26, w, 56);
-    /* water surface: one continuous basin line + mist, so the floor reads as a real plane */
-    const surf = x.createLinearGradient(0, floorY - 36, 0, floorY + 18);
-    surf.addColorStop(0, 'rgba(140,206,240,0)');
-    surf.addColorStop(0.72, hexA(HF_CFG.accent, 0.07));
-    surf.addColorStop(1, 'rgba(140,206,240,0)');
-    x.fillStyle = surf; x.fillRect(0, floorY - 36, w, 54);
-    hline(x, 0, floorY, w, floorY, hexA(HF_CFG.accent, 0.24), M_HAIR * 1.4 * LBL);
-
-    const spanW = Math.min(w - 80, cols * 235 * P_W);
-    const left = (w - spanW) / 2;
+    /* reserve a left gutter so the gauge + readout never sit on top of the channels */
+    const fieldL = 322 * LBL, fieldR = w - 26;
+    const spanW = Math.min(Math.max(120, fieldR - fieldL), cols * 245 * P_W);
+    const left = fieldL + ((fieldR - fieldL) - spanW) / 2;
     const colW = spanW / cols;
     const depthOf = function (i) {
       const mid = (cols - 1) / 2;
       const off = Math.abs(i - mid) / Math.max(1, mid || 1);
-      return 1 - 0.40 * off;
+      return 1 - 0.55 * off;
     };
 
     ws.forEach(function (wk, i) {
       const dz = depthOf(i);
-      const kk = 0.64 + 0.5 * dz;
-      const cxp = left + colW * (i + 0.5);
+      const kk = 0.60 + 0.66 * dz;
+      /* far channels converge toward the vanishing point: real perspective */
+      const cxp = vanishX + (left + colW * (i + 0.5) - vanishX) * (0.72 + 0.28 * dz);
       const load = wk.load;
       const col = actCol(wk);
-      const top = horizon + 14 + (1 - dz) * 34;
+      const top = horizon + 10 + dz * 48;
       const a = fogA(kk, 1);
       const flash = flashOf(wk.id);
 
@@ -2530,13 +2587,32 @@ function ingest(st) {
       x.fillRect(cxp - colW * 0.16 * kk, top, colW * 0.32 * kk, floorY - top);
       blitGlow(x, col, cxp, floorY, colW * 0.42 * kk, a * (0.12 + 0.24 * load));
 
-      x.textAlign = 'center'; x.textBaseline = 'alphabetic';
-      x.font = fsd(12 * kk + 1.5, 700);
-      x.fillStyle = hexA(col, a * (load > 0.25 ? 0.98 : 0.55));
-      x.fillText(ellip(wk.name, 11), cxp, top - 12 * LBL);
-      x.font = fsz(8, 500); x.fillStyle = hexA(col, a * 0.55);
-      x.fillText(wk.calls.length ? (wk.calls.length + ' 调用') : (wk.state || ''), cxp, top - 2 * LBL);
-      x.textAlign = 'left';
+      /* 3D signpost on a post, anchored by a floor footprint, leaning to the vanishing
+         point and scaled by depth so it clearly stands inside the scene */
+      const plateW = Math.max(76, colW * 1.04 * kk), plateH = 31 * kk * LBL;
+      const postTop = top - 42 * kk;
+      const skew = (cxp - vanishX) / (w * 0.5);
+      const tilt = -skew * 0.36;
+      x.beginPath(); x.ellipse(cxp, floorY, colW * 0.30 * kk, colW * 0.062 * kk, 0, 0, Math.PI * 2);
+      x.strokeStyle = hexA(col, a * (load > 0.25 ? 0.42 : 0.18)); x.lineWidth = M_HAIR * 1.2 * LBL; x.stroke();
+      hline(x, cxp, postTop + plateH * 0.5, cxp, top, hexA(col, a * 0.5), M_HAIR * 1.4 * LBL);
+      x.save();
+      x.translate(cxp, postTop);
+      x.transform(1, 0, tilt, 1, 0, 0);
+      const pg = x.createLinearGradient(0, -plateH * 0.5, 0, plateH * 0.5);
+      pg.addColorStop(0, hexA(col, a * 0.22));
+      pg.addColorStop(1, 'rgba(6,9,15,' + (a * 0.82) + ')');
+      x.fillStyle = pg; rrect(x, -plateW * 0.5, -plateH * 0.5, plateW, plateH, 4 * kk * LBL); x.fill();
+      x.strokeStyle = hexA(col, a * (load > 0.25 ? 0.8 : 0.36)); x.lineWidth = M_HAIR * 1.4 * LBL;
+      rrect(x, -plateW * 0.5, -plateH * 0.5, plateW, plateH, 4 * kk * LBL); x.stroke();
+      x.fillStyle = hexA(col, a * (load > 0.25 ? 0.95 : 0.5)); x.fillRect(-plateW * 0.5, -plateH * 0.5 + 2 * kk * LBL, 2.4 * kk * LBL, plateH - 4 * kk * LBL);
+      x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.font = fsd(10 * kk + 3, 700); x.fillStyle = hexA(load > 0.25 ? '#ffffff' : col, a * (load > 0.25 ? 0.98 : 0.62));
+      x.fillText(ellip(wk.name, 13), 0, -plateH * 0.16);
+      x.font = fsz(8 * kk + 0.5, 500); x.fillStyle = hexA(col, a * 0.66);
+      x.fillText(wk.calls.length ? (wk.calls.length + ' 调用') : (wk.state || ''), 0, plateH * 0.26);
+      x.restore();
+      x.textAlign = 'left'; x.textBaseline = 'alphabetic';
 
       const nD = Math.min(wk.calls.length, Math.max(1, Math.round(6 * P_DROP)));
       for (let ci = 0; ci < nD; ci++) {
@@ -2546,13 +2622,11 @@ function ingest(st) {
         const spread = 0.4 + 0.6 * ph;
         const dx = cxp + Math.sin(((c.at || 0) % 628) / 100) * colW * 0.12 * spread;
         const r = (3.4 + (c.idx === 0 ? 1.7 : 0) + Math.min(2.2, (c.ms || 0) / 1100)) * spread * kk;
-        /* falling streak above the drop: shows direction and fills the column */
-        const sg = x.createLinearGradient(0, y - r * 8, 0, y);
-        sg.addColorStop(0, hexA(callCol(col, c), 0));
-        sg.addColorStop(1, hexA(callCol(col, c), a * 0.30));
-        x.fillStyle = sg;
-        x.fillRect(dx - r * 0.34, y - r * 8, r * 0.68, r * 8);
-        blitGlow(x, callCol(col, c), dx, y, r * 3.6, a * (0.42 + 0.26 * (c.idx === 0 ? 1 : 0)));
+        /* falling streak: two solid rects instead of a per-drop gradient (cheaper) */
+        const cc = callCol(col, c);
+        x.fillStyle = hexA(cc, a * 0.10); x.fillRect(dx - r * 0.30, y - r * 8, r * 0.60, r * 8);
+        x.fillStyle = hexA(cc, a * 0.22); x.fillRect(dx - r * 0.22, y - r * 4, r * 0.44, r * 4);
+        blitGlow(x, cc, dx, y, r * 3.6, a * (0.42 + 0.26 * (c.idx === 0 ? 1 : 0)));
         x.beginPath();
         x.moveTo(dx, y - r * 2.2);
         x.quadraticCurveTo(dx + r, y - r * 0.2, dx, y + r * 0.95);
@@ -3016,6 +3090,53 @@ function ingest(st) {
     cmNote.textContent = '类别色＝按工具类型着色（信息量最大）；身份色＝每个 agent 用自己的颜色；统一主色＝六个风格全部跟随上面的主色。';
     secCM.appendChild(cmNote);
 
+    /* ---- 2c. background: unify scene + panels, fully customisable ---- */
+    const secBg = SEC('背景 / BACKGROUND', '全风格生效');
+    const bgWrap = document.createElement('div');
+    bgWrap.className = 'hfs-pre';
+    const BG_LIST = [['ink', '墨蓝'], ['accent', '跟随主色'], ['tint', '轻染'], ['void', '深邃']];
+    function renderBgMode() {
+      bgWrap.textContent = '';
+      BG_LIST.forEach(function (o) {
+        const b = document.createElement('button');
+        b.textContent = o[1];
+        if ((HF_CFG.bgMode || 'ink') === o[0]) b.className = 'on';
+        b.onclick = function () { HF_CFG.bgMode = o[0]; hfSaveCfg(); renderBgMode(); applyAccentVar(); };
+        bgWrap.appendChild(b);
+      });
+    }
+    renderBgMode();
+    secBg.appendChild(bgWrap);
+    const btRow = document.createElement('div');
+    btRow.className = 'hfs-row';
+    btRow.appendChild(document.createTextNode('背景浓度'));
+    const btIn = document.createElement('input');
+    btIn.type = 'range'; btIn.min = '0'; btIn.max = '1'; btIn.step = '0.05'; btIn.value = HF_CFG.bgTint == null ? 0.6 : HF_CFG.bgTint;
+    const btOut = document.createElement('b');
+    btOut.textContent = Number(btIn.value).toFixed(2);
+    btIn.oninput = function () { HF_CFG.bgTint = parseFloat(btIn.value); btOut.textContent = HF_CFG.bgTint.toFixed(2); hfSaveCfg(); applyAccentVar(); };
+    btRow.appendChild(btIn); btRow.appendChild(btOut);
+    secBg.appendChild(btRow);
+    const psWrap = document.createElement('div');
+    psWrap.className = 'hfs-pre';
+    const PS_LIST = [['glass', '玻璃'], ['solid', '实色'], ['line', '描线']];
+    function renderPanelStyle() {
+      psWrap.textContent = '';
+      PS_LIST.forEach(function (o) {
+        const b = document.createElement('button');
+        b.textContent = o[1];
+        if ((HF_CFG.panelStyle || 'glass') === o[0]) b.className = 'on';
+        b.onclick = function () { HF_CFG.panelStyle = o[0]; hfSaveCfg(); renderPanelStyle(); applyAccentVar(); };
+        psWrap.appendChild(b);
+      });
+    }
+    renderPanelStyle();
+    secBg.appendChild(psWrap);
+    const bgNote = document.createElement('div');
+    bgNote.className = 'hfs-note';
+    bgNote.textContent = '背景＝整幅场景与下方信息面板共用的底色；选「跟随主色」时二者一起染上主色，面板风格（玻璃 / 实色 / 描线）与上方画面统一。';
+    secBg.appendChild(bgNote);
+
     /* ---- 3. density / glow ---- */
     const secFeel = SEC('观感 / FEEL', '即时生效');
     const dRow = document.createElement('div');
@@ -3108,6 +3229,7 @@ function ingest(st) {
     body.insertBefore(secPost, body.firstChild);
     body.insertBefore(secStyle, body.firstChild);
     body.insertBefore(secPre, body.firstChild);
+    body.insertBefore(secBg, body.firstChild);
     body.insertBefore(secCM, body.firstChild);
     body.insertBefore(secColor, body.firstChild);
     body.insertBefore(secMode, body.firstChild);
@@ -3118,6 +3240,7 @@ function ingest(st) {
       swWrap.querySelectorAll('span').forEach(function (s) {
         s.classList.toggle('on', String(s.dataset.color).toLowerCase() === String(HF_CFG.accent).toLowerCase());
       });
+      applyTheme();
     }
     function syncControls() {
       dIn.value = HF_CFG.density; dOut.textContent = Number(HF_CFG.density).toFixed(2);
@@ -3132,6 +3255,7 @@ function ingest(st) {
       postRows.forEach(function (r) { const v = r.get(); r.inp.value = String(v); r.out.textContent = r.fmt(v); });
       try { renderPresets(); } catch (e) {}
       try { renderColourMode(); } catch (e) {}
+      try { renderBgMode(); renderPanelStyle(); btIn.value = HF_CFG.bgTint == null ? 0.6 : HF_CFG.bgTint; btOut.textContent = Number(btIn.value).toFixed(2); } catch (e) {}
     }
     function setAccent(c, fromPicker) {
       HF_CFG.accent = c;
@@ -3140,6 +3264,7 @@ function ingest(st) {
       if (!fromPicker) { try { custom.value = c; } catch (e) {} }
     }
     window.__hfSyncPanel = syncControls;
+    try { applyAccentVar(); } catch (e) {}
 
     setHfMode(HF_MODE);
     requestAnimationFrame(drawModeFrame);
