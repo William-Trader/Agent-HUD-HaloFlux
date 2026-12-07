@@ -1891,13 +1891,19 @@ function ingest(st) {
       for (let i = 0; i < cl.length; i++) if (cl[i].focus) { host = cl[i]; break; }
       if (!host) host = cl[cl.length - 1];
     }
-    const pw = Math.min(340, w * 0.21), ph = 76 * LBL;
+    const pw = Math.min(320, w * 0.20), ph = 74 * LBL;
     let px, py, ax, ay;
-    if (host) {
-      const right = host.X < w * 0.55;
-      px = right ? host.X + 84 * LBL : host.X - 84 * LBL - pw;
+    const crowded = cl && cl.length > 8;
+    if (host && !crowded) {
+      /* few nodes: sit the plaque just outside the host, toward the emptier side */
+      const outward = host.X > w * 0.5;
+      px = outward ? host.X - 84 * LBL - pw : host.X + 84 * LBL;
       py = Math.max(box.y + 8, Math.min(box.bot - ph - 8, host.Y - ph * 0.45));
       ax = host.X; ay = host.Y;
+    } else if (host) {
+      /* crowded: pin to the top-left corner so it never covers another neuron,
+         a leader line still ties it to the executing node */
+      px = 26; py = box.y + 6; ax = host.X; ay = host.Y;
     } else { px = 30; py = box.bot - ph - 14; ax = px; ay = py; }
     /* keep the whole plaque on screen and clear of the right-hand rail */
     px = Math.max(20, Math.min(w - pw - 344, px));
@@ -1982,7 +1988,7 @@ function ingest(st) {
       x.fillRect(gx + gw - tl, ty, tl, Math.max(1.2, 1.6 * LBL));
     }
     /* floating tag rides the water line */
-    const tw = Math.min(236, w * 0.15), th = 60 * LBL;
+    const tw = Math.min(320, w * 0.17), th = 62 * LBL;
     const tx = gx + gw + 14 * LBL, ty2 = Math.max(gy, Math.min(gy + gh - th, gy + gh - wh - th * 0.5));
     hline(x, gx + gw, gy + gh - wh, tx, ty2 + th * 0.5, hexA(accent, 0.4), M_HAIR * 1.2 * LBL);
     glassSlab(x, tx, ty2, tw, th, accent, 1);
@@ -2364,7 +2370,7 @@ function ingest(st) {
     x.drawImage(bg, 0, 0, w, h);
     if (!now.workers.length) return;
 
-    const cl = clusterLayout(now, box, { sc: sc, spin: 0.026, max: 8, flat: 0.62, depth: 1.1, sx: 1.45, sy: 1.06 });
+    const cl = clusterLayout(now, box, { sc: sc, spin: 0.026, max: 8, flat: 0.78, depth: 1.1, sx: 1.52, sy: 1.24 });
     const spinA = HF_CFG.quiet ? 0 : M_T * 0.05;
     const cA = Math.cos(spinA), sA = Math.sin(spinA);
 
@@ -2375,19 +2381,20 @@ function ingest(st) {
 
       /* membrane: this neuron's own territory, so "one cell per agent" is unmistakable */
       const mg = x.createRadialGradient(o.X, o.Y, territory * 0.22, o.X, o.Y, territory);
-      mg.addColorStop(0, hexA(o.col, a * 0.045));
-      mg.addColorStop(0.74, hexA(o.col, a * (0.045 + 0.05 * o.load)));
+      mg.addColorStop(0, hexA(o.col, a * 0.03));
+      mg.addColorStop(0.74, hexA(o.col, a * (0.03 + 0.04 * o.load)));
       mg.addColorStop(1, hexA(o.col, 0));
       x.fillStyle = mg;
       x.beginPath(); x.arc(o.X, o.Y, territory, 0, Math.PI * 2); x.fill();
       x.beginPath(); x.arc(o.X, o.Y, territory, 0, Math.PI * 2);
-      x.strokeStyle = hexA(o.col, a * 0.11); x.lineWidth = M_HAIR * LBL; x.stroke();
+      x.strokeStyle = hexA(o.col, a * 0.085); x.lineWidth = M_HAIR * LBL; x.stroke();
 
       /* dendritic arbor: tapered, two-level, depth-graded, kept inside this cell */
       /* crowding guard: more agents on screen -> fewer dendrites each, so one
          neuron's arbour never tangles into the next one */
-      const crowd = Math.max(0.45, 1.18 - cl.length * 0.075);
-      const arms = Math.max(5, Math.round(dens(9 * P_DEND) * (0.6 + 0.5 * k) * crowd));
+      const lod = cl.length > 8 ? 0.55 : 1;
+      const crowd = Math.max(0.4, 1.18 - cl.length * 0.08) * lod;
+      const arms = Math.max(4, Math.round(dens(9 * P_DEND) * (0.6 + 0.5 * k) * crowd));
       for (let d = 0; d < arms; d++) {
         const ang = (d / arms) * Math.PI * 2 + o.i * 0.7;
         const lift = (((d * 53 + o.seed) % 7) / 7 - 0.5) * 0.9;
@@ -2403,7 +2410,8 @@ function ingest(st) {
             Math.max(M_HAIR * 1.2 * LBL, (4.4 - 0.95 * s) * ek * LBL));
           px0 = tx; py0 = ty;
         }
-        for (let b2 = 0; b2 < 3; b2++) {
+        const nTwig = cl.length > 8 ? 1 : 3;
+        for (let b2 = 0; b2 < nTwig; b2++) {
           const ba = ang + (b2 === 0 ? 0 : b2 === 1 ? 0.66 : -0.66);
           const bl = territory * (0.16 + 0.07 * b2);
           const bx = EX + Math.cos(ba) * bl, by = EY + Math.sin(ba) * bl * 0.72;
@@ -2411,14 +2419,15 @@ function ingest(st) {
           /* synaptic bouton at the dendrite tip */
           x.beginPath(); x.arc(bx, by, Math.max(0.8, 1.8 * ek), 0, Math.PI * 2);
           x.fillStyle = hexA(o.col, fogA(ek, 0.58 + 0.34 * o.load)); x.fill();
-          if (o.live && !HF_CFG.quiet) blitGlow(x, '#cfe0ff', bx, by, 6 * ek, fogA(ek, 0.22));
+          if (o.live && !HF_CFG.quiet && cl.length <= 8) blitGlow(x, '#cfe0ff', bx, by, 6 * ek, fogA(ek, 0.22));
         }
       }
 
       /* Axon chains = information links of this agent's own tasks.
          One chain per recent task line (up to 3); different sessions are different
          neurons, so a busier agent visibly fans out more chains. */
-      const nChain = Math.max(1, Math.min(4, o.calls.length ? Math.round(Math.min(4, o.calls.length * Math.max(0.3, P_SPK))) : 1));
+      const chainCap = cl.length > 8 ? 2 : 4;
+      const nChain = Math.max(1, Math.min(chainCap, o.calls.length ? Math.round(Math.min(chainCap, o.calls.length * Math.max(0.3, P_SPK))) : 1));
       const chains = [];
       for (let ci = 0; ci < nChain; ci++) {
         const c = o.calls[ci] || null;
@@ -2553,9 +2562,15 @@ function ingest(st) {
     if (!ws.length) return;
     const cols = ws.length;
 
+    /* aspect-adaptive perspective: on very wide stages ease the convergence and
+       widen lanes so the field fills the frame instead of bunching to the centre */
+    const aspect = w / Math.max(1, h);
+    const backCompress = Math.max(0.30, Math.min(0.54, 0.30 + (aspect - 1.6) * 0.16));
+    const laneBase = 245 + Math.max(0, aspect - 1.78) * 150;
+    const laneTop = horizon + 4, laneBot = floorY + 8;
     /* reserve a left gutter so the gauge + readout never sit on top of the channels */
     const fieldL = 322 * LBL, fieldR = w - 26;
-    const spanW = Math.min(Math.max(120, fieldR - fieldL), cols * 245 * P_W);
+    const spanW = Math.min(Math.max(120, fieldR - fieldL), cols * laneBase * P_W);
     const left = fieldL + ((fieldR - fieldL) - spanW) / 2;
     const colW = spanW / cols;
     const depthOf = function (i) {
@@ -2564,8 +2579,6 @@ function ingest(st) {
       return 1 - 0.55 * off;
     };
 
-    const backCompress = 0.34;                 // far end converges hard -> deep perspective
-    const laneTop = horizon + 4, laneBot = floorY + 8;
     ws.forEach(function (wk, i) {
       const fx = left + colW * (i + 0.5);                        // near centre on the floor
       const bx = vanishX + (fx - vanishX) * backCompress;        // far centre toward the vanishing point
@@ -2573,7 +2586,7 @@ function ingest(st) {
       const load = wk.load, col = actCol(wk), flash = flashOf(wk.id);
       const depth = Math.max(0.35, 1 - Math.abs(fx - vanishX) / (w * 0.62));
       const dsc = 0.6 + 0.5 * depth;
-      const a = fogA(0.66 + 0.44 * depth, 1);
+      const a = Math.min(1, fogA(0.66 + 0.44 * depth, 1) * (1 + (1 - depth) * 0.65));
 
       /* the lane: a real perspective trapezoid, wide in front, converging at the back */
       const lg = x.createLinearGradient(0, laneTop, 0, laneBot);
@@ -2643,8 +2656,10 @@ function ingest(st) {
         }
         if (ci === 0 && HF_CFG.labels && ph < 0.6) {
           x.textAlign = 'left'; x.textBaseline = 'top'; x.font = fsz(8.5);
-          x.fillStyle = hexA(cc, a * 0.95);
-          x.fillText(ellip(c.name, 12), dx + r + 4 * LBL, cy - 10 * LBL);
+          const _cn = ellip(c.name, 12);
+          labelScrim(x, dx + r + 4 * LBL, cy - 10 * LBL + 9 * LBL, x.measureText(_cn).width, 24 * LBL, Math.min(1, a + 0.1));
+          x.fillStyle = hexA(cc, Math.min(1, a + 0.12));
+          x.fillText(_cn, dx + r + 4 * LBL, cy - 10 * LBL);
           const dl = durLabel(c);
           if (dl) { x.font = fsz(7.5, 500); x.fillStyle = 'rgba(190,198,210,' + (a * 0.7) + ')'; x.fillText(dl, dx + r + 4 * LBL, cy); }
         }
