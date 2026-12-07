@@ -1891,12 +1891,12 @@ function ingest(st) {
       for (let i = 0; i < cl.length; i++) if (cl[i].focus) { host = cl[i]; break; }
       if (!host) host = cl[cl.length - 1];
     }
-    const pw = Math.min(470, w * 0.30), ph = 96 * LBL;
+    const pw = Math.min(340, w * 0.21), ph = 76 * LBL;
     let px, py, ax, ay;
     if (host) {
       const right = host.X < w * 0.55;
-      px = right ? host.X + 104 * LBL : host.X - 104 * LBL - pw;
-      py = Math.max(box.y + 8, Math.min(box.bot - ph - 8, host.Y - ph * 0.4));
+      px = right ? host.X + 84 * LBL : host.X - 84 * LBL - pw;
+      py = Math.max(box.y + 8, Math.min(box.bot - ph - 8, host.Y - ph * 0.45));
       ax = host.X; ay = host.Y;
     } else { px = 30; py = box.bot - ph - 14; ax = px; ay = py; }
     /* keep the whole plaque on screen and clear of the right-hand rail */
@@ -1918,18 +1918,14 @@ function ingest(st) {
     glassSlab(x, px, py, pw, ph, d.color, 1);
     x.fillStyle = hexA(d.color, 0.9); x.fillRect(px, py + 10 * LBL, 2.2 * LBL, ph - 20 * LBL);
     x.textBaseline = 'top'; x.textAlign = 'left';
-    x.font = fsz(8, 600); x.fillStyle = hexA(d.color, 0.95);
-    x.fillText(d.label + ' · ' + ellip(d.agent, 14), px + 12 * LBL, py + 9 * LBL);
-    x.font = fsd(17, 700); x.fillStyle = '#ffffff';
-    x.fillText(ellip(d.tool || '—', 26), px + 12 * LBL, py + 22 * LBL);
-    x.font = fsz(9, 500); x.fillStyle = 'rgba(186,194,206,.92)';
-    x.fillText(ellip(d.args || d.title || '', 46), px + 12 * LBL, py + 45 * LBL);
-    if (d.title && d.args) {
-      x.font = fsz(8, 500); x.fillStyle = 'rgba(150,158,170,.82)';
-      x.fillText(ellip(d.title, 46), px + 12 * LBL, py + 60 * LBL);
-    }
+    x.font = fsz(7.5, 600); x.fillStyle = hexA(d.color, 1);
+    x.fillText(d.label + ' · ' + ellip(d.agent, 12), px + 11 * LBL, py + 8 * LBL);
+    x.font = fsd(14, 700); x.fillStyle = '#ffffff';
+    x.fillText(ellip(d.tool || '—', 20), px + 11 * LBL, py + 20 * LBL);
+    x.font = fsz(8, 500); x.fillStyle = 'rgba(222,229,238,.97)';
+    x.fillText(ellip(d.args || d.title || '', 34), px + 11 * LBL, py + 40 * LBL);
     /* raster: the last real calls as ticks, height = duration, red = failed */
-    const rx0 = px + 12 * LBL, ry0 = py + ph - 18 * LBL, rw = pw - 24 * LBL;
+    const rx0 = px + 11 * LBL, ry0 = py + ph - 16 * LBL, rw = pw - 22 * LBL;
     x.fillStyle = 'rgba(255,255,255,.08)'; x.fillRect(rx0, ry0 + 8 * LBL, rw, M_HAIR * LBL);
     const n = Math.min(18, now.calls.length);
     const maxms = Math.max(1, now.calls.slice(0, n).reduce(function (m, c) { return Math.max(m, c.ms || 0); }, 1));
@@ -1940,8 +1936,8 @@ function ingest(st) {
       x.fillStyle = hexA(callCol(d.color, c), c.ok === false ? 0.95 : 0.72);
       x.fillRect(bx, ry0 + 8 * LBL - bh, Math.max(1.4 * LBL, rw / n * 0.5), bh);
     }
-    x.font = fsz(7.5, 500); x.fillStyle = 'rgba(150,158,170,.8)';
-    x.fillText('最近 ' + n + ' 次调用 · 柱高＝真实耗时', rx0, ry0 + 12 * LBL);
+    x.font = fsz(7, 500); x.fillStyle = 'rgba(150,158,170,.78)';
+    x.fillText('最近 ' + n + ' 次调用', rx0, ry0 + 11 * LBL);
     if (d.elapsedTxt) {
       x.textAlign = 'right'; x.font = fsd(12, 700); x.fillStyle = hexA(accent, 0.95);
       x.fillText(d.elapsedTxt, px + pw - 12 * LBL, py + 9 * LBL);
@@ -2391,7 +2387,7 @@ function ingest(st) {
       /* crowding guard: more agents on screen -> fewer dendrites each, so one
          neuron's arbour never tangles into the next one */
       const crowd = Math.max(0.45, 1.18 - cl.length * 0.075);
-      const arms = Math.max(3, Math.round(dens(6 * P_DEND) * (0.6 + 0.5 * k) * crowd));
+      const arms = Math.max(5, Math.round(dens(9 * P_DEND) * (0.6 + 0.5 * k) * crowd));
       for (let d = 0; d < arms; d++) {
         const ang = (d / arms) * Math.PI * 2 + o.i * 0.7;
         const lift = (((d * 53 + o.seed) % 7) / 7 - 0.5) * 0.9;
@@ -2403,28 +2399,30 @@ function ingest(st) {
         for (let s = 1; s <= 3; s++) {
           const tx = o.X + (EX - o.X) * (s / 3), ty = o.Y + (EY - o.Y) * (s / 3);
           hline(x, px0, py0, tx, ty,
-            hexA(o.col, fogA(ek, (0.34 - 0.07 * s) * (0.45 + 0.75 * o.load))),
-            Math.max(M_HAIR * LBL, (3.6 - 0.85 * s) * ek * LBL));
+            hexA(o.col, fogA(ek, (0.56 - 0.12 * s) * (0.5 + 0.8 * o.load))),
+            Math.max(M_HAIR * 1.2 * LBL, (4.4 - 0.95 * s) * ek * LBL));
           px0 = tx; py0 = ty;
         }
-        for (let b2 = 0; b2 < 2; b2++) {
-          const ba = ang + (b2 ? 0.62 : -0.62);
-          const bl = territory * 0.20;
+        for (let b2 = 0; b2 < 3; b2++) {
+          const ba = ang + (b2 === 0 ? 0 : b2 === 1 ? 0.66 : -0.66);
+          const bl = territory * (0.16 + 0.07 * b2);
           const bx = EX + Math.cos(ba) * bl, by = EY + Math.sin(ba) * bl * 0.72;
-          hline(x, EX, EY, bx, by, hexA(o.col, fogA(ek, 0.17 * (0.45 + 0.7 * o.load))), M_HAIR * LBL);
-          x.beginPath(); x.arc(bx, by, Math.max(0.6, 1.4 * ek), 0, Math.PI * 2);
-          x.fillStyle = hexA(o.col, fogA(ek, 0.38 + 0.3 * o.load)); x.fill();
+          hline(x, EX, EY, bx, by, hexA(o.col, fogA(ek, 0.30 * (0.5 + 0.7 * o.load))), M_HAIR * 1.2 * LBL);
+          /* synaptic bouton at the dendrite tip */
+          x.beginPath(); x.arc(bx, by, Math.max(0.8, 1.8 * ek), 0, Math.PI * 2);
+          x.fillStyle = hexA(o.col, fogA(ek, 0.58 + 0.34 * o.load)); x.fill();
+          if (o.live && !HF_CFG.quiet) blitGlow(x, '#cfe0ff', bx, by, 6 * ek, fogA(ek, 0.22));
         }
       }
 
       /* Axon chains = information links of this agent's own tasks.
          One chain per recent task line (up to 3); different sessions are different
          neurons, so a busier agent visibly fans out more chains. */
-      const nChain = Math.max(1, Math.min(3, o.calls.length ? Math.round(Math.min(3, o.calls.length * Math.max(0.2, P_SPK))) : 1));
+      const nChain = Math.max(1, Math.min(4, o.calls.length ? Math.round(Math.min(4, o.calls.length * Math.max(0.3, P_SPK))) : 1));
       const chains = [];
       for (let ci = 0; ci < nChain; ci++) {
         const c = o.calls[ci] || null;
-        const ang = 0.30 + o.i * 0.09 + (ci - (nChain - 1) / 2) * 0.44;
+        const ang = 0.30 + o.i * 0.09 + (ci - (nChain - 1) / 2) * 0.40;
         const len = territory * (0.86 + 0.30 * P_MYE) * (1 - ci * 0.10);
         chains.push({ c: c, x: o.X + Math.cos(ang) * len, y: o.Y + Math.sin(ang) * len * 0.52 });
       }
@@ -2566,104 +2564,110 @@ function ingest(st) {
       return 1 - 0.55 * off;
     };
 
+    const backCompress = 0.34;                 // far end converges hard -> deep perspective
+    const laneTop = horizon + 4, laneBot = floorY + 8;
     ws.forEach(function (wk, i) {
-      const dz = depthOf(i);
-      const kk = 0.60 + 0.66 * dz;
-      /* far channels converge toward the vanishing point: real perspective */
-      const cxp = vanishX + (left + colW * (i + 0.5) - vanishX) * (0.72 + 0.28 * dz);
-      const load = wk.load;
-      const col = actCol(wk);
-      const top = horizon + 10 + dz * 48;
-      const a = fogA(kk, 1);
-      const flash = flashOf(wk.id);
+      const fx = left + colW * (i + 0.5);                        // near centre on the floor
+      const bx = vanishX + (fx - vanishX) * backCompress;        // far centre toward the vanishing point
+      const fhw = colW * 0.36, bhw = fhw * backCompress;         // half-width front / back
+      const load = wk.load, col = actCol(wk), flash = flashOf(wk.id);
+      const depth = Math.max(0.35, 1 - Math.abs(fx - vanishX) / (w * 0.62));
+      const dsc = 0.6 + 0.5 * depth;
+      const a = fogA(0.66 + 0.44 * depth, 1);
 
-      /* channel mouth + falling sheet, both scaled by depth */
-      x.beginPath(); x.ellipse(cxp, top, colW * 0.20 * kk, colW * 0.05 * kk, 0, 0, Math.PI * 2);
-      x.strokeStyle = hexA(col, a * (0.30 + 0.3 * load)); x.lineWidth = M_HAIR * 1.4 * LBL; x.stroke();
-      const sheet = x.createLinearGradient(0, top, 0, floorY);
-      sheet.addColorStop(0, hexA(col, a * (0.10 + 0.16 * load)));
-      sheet.addColorStop(1, hexA(col, 0));
-      x.fillStyle = sheet;
-      x.fillRect(cxp - colW * 0.16 * kk, top, colW * 0.32 * kk, floorY - top);
-      blitGlow(x, col, cxp, floorY, colW * 0.42 * kk, a * (0.12 + 0.24 * load));
+      /* the lane: a real perspective trapezoid, wide in front, converging at the back */
+      const lg = x.createLinearGradient(0, laneTop, 0, laneBot);
+      lg.addColorStop(0, hexA(col, a * 0.05));
+      lg.addColorStop(1, hexA(col, a * (0.16 + 0.22 * load)));
+      x.beginPath();
+      x.moveTo(bx - bhw, laneTop); x.lineTo(bx + bhw, laneTop);
+      x.lineTo(fx + fhw, laneBot); x.lineTo(fx - fhw, laneBot);
+      x.closePath(); x.fillStyle = lg; x.fill();
+      x.strokeStyle = hexA(col, a * 0.12); x.lineWidth = 3.2 * LBL;
+      x.beginPath(); x.moveTo(bx - bhw, laneTop); x.lineTo(fx - fhw, laneBot); x.stroke();
+      x.beginPath(); x.moveTo(bx + bhw, laneTop); x.lineTo(fx + fhw, laneBot); x.stroke();
+      x.strokeStyle = hexA(col, a * (0.34 + 0.40 * load)); x.lineWidth = M_HAIR * 1.4 * LBL;
+      x.beginPath(); x.moveTo(bx - bhw, laneTop); x.lineTo(fx - fhw, laneBot); x.stroke();
+      x.beginPath(); x.moveTo(bx + bhw, laneTop); x.lineTo(fx + fhw, laneBot); x.stroke();
+      if (load > 0.25) hline(x, bx, laneTop, fx, laneBot, hexA(col, a * 0.18), M_HAIR * LBL);
+      x.beginPath(); x.ellipse(bx, laneTop, bhw, bhw * 0.30, 0, 0, Math.PI * 2);
+      x.strokeStyle = hexA(col, a * (0.30 + 0.30 * load)); x.lineWidth = M_HAIR * 1.3 * LBL; x.stroke();
+      blitGlow(x, col, bx, laneTop, bhw * 1.7, a * (0.12 + 0.20 * load));
 
-      /* 3D signpost on a post, anchored by a floor footprint, leaning to the vanishing
-         point and scaled by depth so it clearly stands inside the scene */
-      const plateW = Math.max(76, colW * 1.04 * kk), plateH = 31 * kk * LBL;
-      const postTop = top - 42 * kk;
-      const skew = (cxp - vanishX) / (w * 0.5);
-      const tilt = -skew * 0.36;
-      x.beginPath(); x.ellipse(cxp, floorY, colW * 0.30 * kk, colW * 0.062 * kk, 0, 0, Math.PI * 2);
-      x.strokeStyle = hexA(col, a * (load > 0.25 ? 0.42 : 0.18)); x.lineWidth = M_HAIR * 1.2 * LBL; x.stroke();
-      hline(x, cxp, postTop + plateH * 0.5, cxp, top, hexA(col, a * 0.5), M_HAIR * 1.4 * LBL);
+      /* 3D signpost at the far mouth, scaled by depth and leaning to the vanishing point */
+      const plateW = Math.max(62, colW * 0.98 * dsc), plateH = 27 * dsc * LBL;
+      const postTop = laneTop - 34 * dsc;
+      const tilt = -((bx - vanishX) / (w * 0.5)) * 0.4;
+      hline(x, bx, postTop + plateH * 0.5, bx, laneTop, hexA(col, a * 0.5), M_HAIR * 1.3 * LBL);
       x.save();
-      x.translate(cxp, postTop);
+      x.translate(bx, postTop);
       x.transform(1, 0, tilt, 1, 0, 0);
       const pg = x.createLinearGradient(0, -plateH * 0.5, 0, plateH * 0.5);
-      pg.addColorStop(0, hexA(col, a * 0.22));
-      pg.addColorStop(1, 'rgba(6,9,15,' + (a * 0.82) + ')');
-      x.fillStyle = pg; rrect(x, -plateW * 0.5, -plateH * 0.5, plateW, plateH, 4 * kk * LBL); x.fill();
-      x.strokeStyle = hexA(col, a * (load > 0.25 ? 0.8 : 0.36)); x.lineWidth = M_HAIR * 1.4 * LBL;
-      rrect(x, -plateW * 0.5, -plateH * 0.5, plateW, plateH, 4 * kk * LBL); x.stroke();
-      x.fillStyle = hexA(col, a * (load > 0.25 ? 0.95 : 0.5)); x.fillRect(-plateW * 0.5, -plateH * 0.5 + 2 * kk * LBL, 2.4 * kk * LBL, plateH - 4 * kk * LBL);
+      pg.addColorStop(0, hexA(col, a * 0.24));
+      pg.addColorStop(1, 'rgba(6,9,15,' + (a * 0.84) + ')');
+      x.fillStyle = pg; rrect(x, -plateW * 0.5, -plateH * 0.5, plateW, plateH, 4 * LBL); x.fill();
+      x.strokeStyle = hexA(col, a * (load > 0.25 ? 0.82 : 0.36)); x.lineWidth = M_HAIR * 1.4 * LBL;
+      rrect(x, -plateW * 0.5, -plateH * 0.5, plateW, plateH, 4 * LBL); x.stroke();
+      x.fillStyle = hexA(col, a * (load > 0.25 ? 0.95 : 0.5)); x.fillRect(-plateW * 0.5, -plateH * 0.5 + 2 * LBL, 2.2 * LBL, plateH - 4 * LBL);
       x.textAlign = 'center'; x.textBaseline = 'middle';
-      x.font = fsd(10 * kk + 3, 700); x.fillStyle = hexA(load > 0.25 ? '#ffffff' : col, a * (load > 0.25 ? 0.98 : 0.62));
-      x.fillText(ellip(wk.name, 13), 0, -plateH * 0.16);
-      x.font = fsz(8 * kk + 0.5, 500); x.fillStyle = hexA(col, a * 0.66);
+      x.font = fsd(9.5 * dsc + 3, 700); x.fillStyle = hexA(load > 0.25 ? '#ffffff' : col, a * (load > 0.25 ? 0.98 : 0.62));
+      x.fillText(ellip(wk.name, 12), 0, -plateH * 0.16);
+      x.font = fsz(7.5 * dsc + 0.5, 500); x.fillStyle = hexA(col, a * 0.66);
       x.fillText(wk.calls.length ? (wk.calls.length + ' 调用') : (wk.state || ''), 0, plateH * 0.26);
       x.restore();
       x.textAlign = 'left'; x.textBaseline = 'alphabetic';
 
+      /* drops travel DOWN the lane: x lerps back->front, size grows as they near */
       const nD = Math.min(wk.calls.length, Math.max(1, Math.round(6 * P_DROP)));
       for (let ci = 0; ci < nD; ci++) {
         const c = wk.calls[ci];
         const ph = callPhase(c, 26);
-        const y = top + ph * (floorY - top);
-        const spread = 0.4 + 0.6 * ph;
-        const dx = cxp + Math.sin(((c.at || 0) % 628) / 100) * colW * 0.12 * spread;
-        const r = (3.4 + (c.idx === 0 ? 1.7 : 0) + Math.min(2.2, (c.ms || 0) / 1100)) * spread * kk;
-        /* falling streak: two solid rects instead of a per-drop gradient (cheaper) */
+        const cy = laneTop + ph * (laneBot - laneTop);
+        const cxc = bx + (fx - bx) * ph;
+        const halfw = bhw + (fhw - bhw) * ph;
+        const scl = 0.45 + 0.95 * ph;
+        const dx = cxc + Math.sin(((c.at || 0) % 628) / 100) * halfw * 0.42;
+        const r = (2.6 + (c.idx === 0 ? 1.5 : 0) + Math.min(2.0, (c.ms || 0) / 1200)) * scl;
         const cc = callCol(col, c);
-        x.fillStyle = hexA(cc, a * 0.10); x.fillRect(dx - r * 0.30, y - r * 8, r * 0.60, r * 8);
-        x.fillStyle = hexA(cc, a * 0.22); x.fillRect(dx - r * 0.22, y - r * 4, r * 0.44, r * 4);
-        blitGlow(x, cc, dx, y, r * 3.6, a * (0.42 + 0.26 * (c.idx === 0 ? 1 : 0)));
+        x.fillStyle = hexA(cc, a * 0.10); x.fillRect(dx - r * 0.28, cy - r * 7, r * 0.56, r * 7);
+        x.fillStyle = hexA(cc, a * 0.24); x.fillRect(dx - r * 0.20, cy - r * 3.4, r * 0.40, r * 3.4);
+        blitGlow(x, cc, dx, cy, r * 3.4, a * (0.42 + 0.26 * (c.idx === 0 ? 1 : 0)));
         x.beginPath();
-        x.moveTo(dx, y - r * 2.2);
-        x.quadraticCurveTo(dx + r, y - r * 0.2, dx, y + r * 0.95);
-        x.quadraticCurveTo(dx - r, y - r * 0.2, dx, y - r * 2.2);
-        x.fillStyle = hexA(callCol(col, c), a * (c.ok ? 0.95 : 0.55)); x.fill();
+        x.moveTo(dx, cy - r * 2.1);
+        x.quadraticCurveTo(dx + r, cy - r * 0.2, dx, cy + r * 0.9);
+        x.quadraticCurveTo(dx - r, cy - r * 0.2, dx, cy - r * 2.1);
+        x.fillStyle = hexA(cc, a * (c.ok ? 0.95 : 0.55)); x.fill();
         if (!c.ok) {
-          x.beginPath(); x.arc(dx, y, r * 2.0, 0, Math.PI * 2);
+          x.beginPath(); x.arc(dx, cy, r * 1.9, 0, Math.PI * 2);
           x.strokeStyle = 'rgba(255,125,138,' + (a * 0.5) + ')'; x.lineWidth = M_HAIR * LBL; x.stroke();
         }
-        if (ci === 0 && HF_CFG.labels && ph < 0.62) {
+        if (ci === 0 && HF_CFG.labels && ph < 0.6) {
           x.textAlign = 'left'; x.textBaseline = 'top'; x.font = fsz(8.5);
-          x.fillStyle = hexA(callCol(col, c), a * 0.95);
-          x.fillText(ellip(c.name, 12), dx + r + 4 * LBL, y - 10 * LBL);
+          x.fillStyle = hexA(cc, a * 0.95);
+          x.fillText(ellip(c.name, 12), dx + r + 4 * LBL, cy - 10 * LBL);
           const dl = durLabel(c);
-          if (dl) { x.font = fsz(7.5, 500); x.fillStyle = 'rgba(190,198,210,' + (a * 0.7) + ')'; x.fillText(dl, dx + r + 4 * LBL, y); }
+          if (dl) { x.font = fsz(7.5, 500); x.fillStyle = 'rgba(190,198,210,' + (a * 0.7) + ')'; x.fillText(dl, dx + r + 4 * LBL, cy); }
         }
       }
 
+      /* landing pool at the front of the lane, ripples on the real newest call */
+      const refl = x.createLinearGradient(0, laneBot, 0, laneBot + 34 * dsc);
+      refl.addColorStop(0, hexA(col, a * (0.18 + 0.16 * load)));
+      refl.addColorStop(1, hexA(col, 0));
+      x.fillStyle = refl; x.fillRect(fx - fhw, laneBot - 2 * LBL, fhw * 2, 34 * dsc);
+      x.beginPath(); x.ellipse(fx, laneBot, fhw, fhw * 0.16, 0, 0, Math.PI * 2);
+      x.strokeStyle = hexA(col, a * (0.28 + 0.26 * load)); x.lineWidth = M_HAIR * 1.3 * LBL; x.stroke();
       const fresh = wk.calls[0];
       if (fresh && P_RIP > 0 && !HF_CFG.quiet && (fresh.age || 99) < 6) {
         const k2 = 1 - fresh.age / 6;
         const rN = Math.max(1, Math.round(3 * P_RIP));
         for (let r2 = 0; r2 < rN; r2++) {
           x.beginPath();
-          x.ellipse(cxp, floorY, (colW * 0.09 + r2 * colW * 0.13 * (1 - k2)) * kk, (2.4 + r2 * 3.6) * (1 - k2) * kk, 0, 0, Math.PI * 2);
+          x.ellipse(fx, laneBot, fhw * (0.4 + r2 * 0.5 * (1 - k2)), (2.2 + r2 * 3.2) * (1 - k2), 0, 0, Math.PI * 2);
           x.strokeStyle = hexA(callCol(col, fresh), a * (0.46 * k2 * (1 - r2 / (rN + 1)))); x.lineWidth = M_HAIR * LBL; x.stroke();
         }
       }
-      /* pool: the channel keeps a lit basin where its drops land */
-      const refl = x.createLinearGradient(0, floorY, 0, floorY + 40 * kk);
-      refl.addColorStop(0, hexA(col, a * (0.16 + 0.14 * load)));
-      refl.addColorStop(1, hexA(col, 0));
-      x.fillStyle = refl;
-      x.fillRect(cxp - colW * 0.15 * kk, floorY, colW * 0.30 * kk, 40 * kk);
-      x.beginPath(); x.ellipse(cxp, floorY, colW * 0.17 * kk, colW * 0.035 * kk, 0, 0, Math.PI * 2);
-      x.strokeStyle = hexA(col, a * (0.26 + 0.24 * load)); x.lineWidth = M_HAIR * 1.3 * LBL; x.stroke();
-      if (flash > 0) blitGlow(x, col, cxp, top + 12, colW * 0.5 * kk, flash * 0.5 * a);
+      if (flash > 0) blitGlow(x, col, fx, laneBot, fhw * 1.9, flash * 0.55 * a);
     });
 
     x.textAlign = 'right'; x.font = fsz(9, 500); x.fillStyle = '#98a1af';

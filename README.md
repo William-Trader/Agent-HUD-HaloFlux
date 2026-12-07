@@ -34,7 +34,7 @@ Kimi Code、GitHub Copilot、Grok Build、ZCode、Pi 进入同一个 worker 池�
 | **星云 NEBULA** | 发射星云 + 尘埃带 + 恒星核 | 每个 agent 一团云；云内原恒星＝它的调用（按真实时间戳螺旋外移）；新调用 → 双极喷流 + 冲击波 |
 | **星轨 ORBIT** | 各自独立的恒星系 | 每个 agent 一颗恒星，它的调用是绕自己恒星运行的卫星（大小∝真实耗时）；失败调用带红环 |
 | **神经 SYNAPSE** | 单个神经元（胞体/树突/轴突/末梢） | 每个 agent 一个**独立**神经元；轴突末梢的突触小泡＝它的调用；放电只由「正在执行的工具」与「4.5 秒内的真实调用」触发 |
-| **瀑布 CASCADE** | 透视地面 + 水道 + 水池 | 每个 agent 一条通道；水滴＝调用（相位来自真实时间戳）；落地涟漪由该调用的真实 age 驱动 |
+| **瀑布 CASCADE** | 向消失点收窄的三维透视车道 | 每个 agent 一条透视车道（近宽远窄、双侧导轨）；水滴沿车道下落并在近处放大＝调用；末端落点水池与涟漪由该调用的真实 age 驱动；agent 标牌立在车道远端、按深度缩放倾斜 |
 | **极光 AURORA** | 分层极光幕 + 地平线 | 每个 agent 一条光带（厚度/振幅∝真实 load）；光结＝它的调用；新调用 → 整条光带闪一次 |
 
 | | |
@@ -165,6 +165,8 @@ Kimi Code、GitHub Copilot、Grok Build、ZCode、Pi 进入同一个 worker 池�
 | 未安装 | 数据目录不存在 |
 
 各 agent 的探针路径、首次部署如何把本机 agent 全部识别进来，见 [docs/DEPLOY-AGENT.md](docs/DEPLOY-AGENT.md)。
+
+**全链路一致 + 解析性能**：`collectAgents` 末尾统一校正——一个 agent 只有「显示状态是忙碌态且非未运行」才算 `active`，杜绝「空闲却显示在干活」；`readRecs()` 按 `mtime+size` 缓存日志尾部解析，空闲 agent 不再每轮重读并 `JSON.parse` 数百 KB。
 
 ---
 

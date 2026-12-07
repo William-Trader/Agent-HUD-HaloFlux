@@ -36,6 +36,19 @@ function settle(state, agoMs) {
   return state;
 }
 
+/* read + JSON.parse a log tail only when the file actually changed (mtime+size):
+   idle agents stop re-parsing hundreds of KB every poll */
+const _recCache = new Map();
+function readRecs(file, bytes = 256 * 1024) {
+  let st; try { st = statSync(file); } catch (e) { return []; }
+  const hit = _recCache.get(file);
+  if (hit && hit.mt === st.mtimeMs && hit.sz === st.size) return hit.recs;
+  const recs = parseLines(tailLines(file, bytes));
+  _recCache.set(file, { mt: st.mtimeMs, sz: st.size, recs });
+  if (_recCache.size > 48) _recCache.clear();
+  return recs;
+}
+
 function tailLines(file, bytes = 256 * 1024) {  let fd = null;
   try {
     const st = statSync(file);
@@ -159,7 +172,7 @@ function probeCodex(now) {
   if (!f) return { id: 'codex', name: 'Codex', color: COLORS.codex, state: '未运行', detail: '', active: false, at: 0 };
   const ago = now - f.mtimeMs;
   if (ago > RECENT_MS) return { id: 'codex', name: 'Codex', color: COLORS.codex, state: '未运行', detail: '', active: false, at: f.mtimeMs };
-  const recs = parseLines(tailLines(f.path));
+  const recs = readRecs(f.path);
   let state = '空闲', detail = '', at = f.mtimeMs;
   for (let i = recs.length - 1; i >= 0; i--) {
     const r = recs[i], p = r.payload || {};
@@ -223,7 +236,7 @@ function probeWorkBuddy(now) {
   const ago = now - f.mtimeMs;
   if (ago > RECENT_MS) return { id: 'workbuddy', name: 'WorkBuddy', color: COLORS.workbuddy, state: '未运行', detail: '', active: false, at: f.mtimeMs };
 
-  const recs = parseLines(tailLines(f.path, 512 * 1024));
+  const recs = readRecs(f.path, 512 * 1024);
   let state = '空闲', detail = '', lastAt = f.mtimeMs, lastTs = 0;
   for (let i = recs.length - 1; i >= 0; i--) {
     const r = recs[i];
@@ -261,7 +274,7 @@ function probeClaude(now) {
   if (!f) return { id: 'claude', name: 'Claude Code', color: COLORS.claude, state: '未安装', detail: '', active: false, at: 0 };
   const ago = now - f.mtimeMs;
   if (ago > RECENT_MS) return { id: 'claude', name: 'Claude Code', color: COLORS.claude, state: '未运行', detail: '', active: false, at: f.mtimeMs };
-  const recs = parseLines(tailLines(f.path));
+  const recs = readRecs(f.path);
   let state = '空闲', detail = '';
   for (let i = recs.length - 1; i >= 0; i--) {
     const r = recs[i];
@@ -306,7 +319,7 @@ function probeKimi(now) {
   if (!f) return { ...base, state: '未安装', detail: '', active: false, at: 0 };
   const ago = now - f.mtimeMs;
   if (ago > RECENT_MS) return { ...base, state: '未运行', detail: '', active: false, at: f.mtimeMs };
-  const recs = parseLines(tailLines(f.path, 512 * 1024));
+  const recs = readRecs(f.path, 512 * 1024);
   let model = '';
   for (let i = recs.length - 1; i >= 0; i--) {
     const r = recs[i];
@@ -366,7 +379,7 @@ function probeCopilot(now) {
   if (!f) return { ...base, state: '未安装', detail: '', active: false, at: 0 };
   const ago = now - f.mtimeMs;
   if (ago > RECENT_MS) return { ...base, state: '未运行', detail: '', active: false, at: f.mtimeMs };
-  const recs = parseLines(tailLines(f.path, 512 * 1024));
+  const recs = readRecs(f.path, 512 * 1024);
   let model = '';
   for (let i = recs.length - 1; i >= 0 && !model; i--) {
     const r = recs[i], d = (r && r.data) || {}, t = (r && r.type) || '';
@@ -414,7 +427,7 @@ function probeGrok(now) {
   if (ago > RECENT_MS) return { ...base, state: '未运行', detail: '', active: false, at };
   let model = '';
   try {
-    const recs = parseLines(tailLines(f.path, 128 * 1024));
+    const recs = readRecs(f.path, 128 * 1024);
     for (let i = recs.length - 1; i >= 0; i--) {
       const r = recs[i];
       if (r && r.type === 'turn_started' && r.model_id) { model = String(r.model_id); break; }
@@ -422,7 +435,7 @@ function probeGrok(now) {
   } catch (e) {}
   let state = '空闲', detail = '';
   try {
-    const recs = parseLines(tailLines(join(dir, 'chat_history.jsonl'), 512 * 1024));
+    const recs = readRecs(join(dir, 'chat_history.jsonl'), 512 * 1024);
     for (let i = recs.length - 1; i >= 0; i--) {
       const r = recs[i];
       if (!r || typeof r !== 'object') continue;
@@ -445,7 +458,7 @@ function probeGrok(now) {
   if (!detail) {
     // chat_history 无可读消息时，用 events.jsonl 的阶段事件兜底
     try {
-      const recs = parseLines(tailLines(f.path, 128 * 1024));
+      const recs = readRecs(f.path, 128 * 1024);
       for (let i = recs.length - 1; i >= 0; i--) {
         const r = recs[i];
         if (!r || typeof r !== 'object') continue;
@@ -550,6 +563,14 @@ export function collectAgents(force = false) {
   try { list.push(probeGrok(now)); } catch (e) {}
   try { list.push(probeZCode(now)); } catch (e) {}
   try { list.push(probePi(now)); } catch (e) {}
+  /* a worker is "active" only when its shown state is a busy state and it is not
+     dormant — removes the "idle but active" mismatch across the whole chain */
+  for (const a of list) {
+    if (!a) continue;
+    const st = String(a.state || '');
+    const busy = /干活|思考|输出|执行|生成|运行|使用中/.test(st) && !/未运行|未安装|无数据|离线/.test(st);
+    a.active = !!busy;
+  }
   cache = { at: now, data: list };
   return list;
 }
