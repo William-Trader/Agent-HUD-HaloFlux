@@ -1,7 +1,7 @@
 # 首次部署指南（写给「别人的 agent」）
 
 > 这份文档不是给人看的安装说明，而是**给另一个 agent 执行的部署契约**：每一步都写了判据、命令、期望输出和失败后的动作。
-> 人类向的图文安装见 [INSTALL.md](../INSTALL.md)；本文件只讲**换一台机器时怎么按性能布设、怎么把本地 agent 网关链路接起来**。
+> 人类向的图文安装见 [INSTALL.md](../INSTALL.md)；本文件只讲**换一台机器时怎么按性能布设、怎么把本地 agent 网关链路接起来、怎么一轮轮调到最优**。
 
 适用范围：Windows 10/11、普通用户权限（不需要管理员）、单机自用。
 前置许可：视觉引擎 `haloflux/` 为 PolyForm Noncommercial 1.0.0，**仅限个人非商业使用**，详见 [NOTICE.md](../NOTICE.md)。
@@ -14,14 +14,14 @@
 |---|---|---|
 | Node 版本 | `node -v` | ≥ v22（`node:sqlite` 缺失会掉面板） |
 | 目录结构 | `Test-Path .\haloflux\lab.html` | `True`（`dsh-hud\` 与 `haloflux\` 必须同级） |
-| 端口空闲 | `Get-NetTCPConnection -LocalPort 7788 -State Listen` | 无输出；有输出先看第 7 节 |
-| 屏幕数量 | `Get-CimInstance Win32_VideoController` | 记录显示器数，第 4 步选屏要用 |
+| 端口空闲 | `Get-NetTCPConnection -LocalPort 7788 -State Listen` | 无输出；有输出先看第 10 节 |
+| 屏幕数量 | `Get-CimInstance Win32_VideoController` | 记录显示器数，第 7 节选屏要用 |
 
 任一项不通过就**停在这里**，不要继续下面的步骤。
 
 ---
 
-## 1. 性能勘察 → 选档位（决定后面怎么布）
+## 1. 性能勘察 → 选档位
 
 先跑硬件探针，拿真实数据，不要凭机器型号猜：
 
@@ -36,13 +36,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File dsh-hud\hw-probe.ps1
  "ram":{"total":...,"free":...},"gpuUse":[...],"cpuUse":3.1}
 ```
 
-按下面这张表选档（在壁纸设置面板里选，写进 `bridge.js` 的 `HF_CFG.perf`）：
-
 | 机器特征（来自探针） | 档位 | 依据 |
 |---|---|---|
 | 独显 + 显存 ≥ 6 GB + 内存 ≥ 16 GB | `GPU 加速 · 高画质`（dpr 1.75，`M_QP` 上限 1.0） | 有独立光栅化带宽，bloom 与粒子铺满不吃亏 |
 | 核显 / 轻薄本，内存 8–16 GB | `平衡`（dpr 1.4，`M_QP` 上限 0.8） | 默认档；`M_QP` 会自动在 0.35–0.8 之间收敛 |
 | 核显 + 内存 < 8 GB，或走远程桌面 / 虚拟屏 | `省电 · 低占用`（dpr 1.0，`M_QP` 上限 0.45） | 省电档把 dpr 压到 1.0，粒子数与帧率一起降 |
+
+**探针读数注意**：`Win32_VideoController.AdapterRAM` 是 DWORD，会把显存截成 4 GB；台式机/笔记本的桌面 3D 负载常落在**核显**上。判断"有没有独显"用 `nvidia-smi` 交叉验证，别只看探针里的 `gpuUse`。
 
 实测基线（3840×2160 / i9-14900KF，供对照，不是承诺值）：
 
@@ -54,15 +54,131 @@ powershell -NoProfile -ExecutionPolicy Bypass -File dsh-hud\hw-probe.ps1
 
 > 内存大头是 Lively / WebView2 的基线，换任何网页壁纸都差不多，不要试图用改脚本把它降下来。
 
-**画质与风格的取舍**（同一档位下）：
+---
 
-- 省电档优先用 `流式 FLOW` 或 `瀑布 CASCADE`（结构线条为主，粒子少）
-- `星云 NEBULA` / `极光 AURORA` 的大面积叠加层最吃填充率，低配机器上不要作为常驻风格
-- 出现持续掉帧时，先降档位，再考虑调 `bridge.js` 里的 `devicePixelRatio` 与 `LOAD`
+## 2. 先装壁纸宿主（不要跳过）
+
+**顺序要求：宿主没装好，后面所有验收都是空的。** 壁纸不是网页，必须有宿主进程渲染。
+
+```powershell
+# ① 装 Lively（推荐）
+winget install --id rocksdanister.LivelyWallpaper
+
+# ② 没有 winget 时：去 https://github.com/rocksdanister/lively/releases 下安装包手动装
+
+# ③ 校验：进程、版本、WebView2 运行时
+Get-Process Lively -ErrorAction SilentlyContinue | Select-Object Name,Path
+Test-Path "$env:ProgramFiles (x86)\Microsoft\EdgeWebView\Application"
+
+# ④ 校验：宿主能看到本地页面
+Invoke-WebRequest http://127.0.0.1:7788/wall -UseBasicParsing | Select-Object StatusCode
+```
+
+判据：
+
+| 项 | 期望 | 不满足时 |
+|---|---|---|
+| Lively 进程 | 存在 | 先装宿主，别急着调 HUD |
+| WebView2 运行时 | `True` | 装 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)，否则 Lively 白屏 |
+| `/wall` 状态码 | 200 | 服务没起，回第 6 节 |
+
+> Wallpaper Engine 也能用，但本项目按 Lively 的 `setwp` / `--pause-event` 写了守护逻辑，**优先 Lively**。
 
 ---
 
-## 2. 本地 agent 网关链路（布设前先理解它读什么）
+## 3. 首次启动：把本机全部 agent 识别进来
+
+程序内置 9 个 agent 探针，但**探针只读目录——目录不存在就等于这个 agent 不存在**。所以首次部署必须做一遍「发现 → 核对 → 补录」。
+
+### 3.1 全量发现（先看机器上到底有什么）
+
+```powershell
+# 一次性列出所有已知 agent 的数据目录与最近修改时间
+$paths = [ordered]@{
+  'DSH'            = "$env:USERPROFILE\.dsh\sessions"
+  'Codex'          = "$env:USERPROFILE\.codex\sessions"
+  'WorkBuddy'      = "$env:USERPROFILE\.workbuddy"
+  'Claude Code'    = "$env:USERPROFILE\.claude\projects"
+  'Kimi Code'      = "$env:USERPROFILE\.kimi-code\sessions"
+  'GitHub Copilot' = "$env:USERPROFILE\.copilot\session-state"
+  'Grok Build'     = "$env:USERPROFILE\.grok\sessions"
+  'ZCode'          = "$env:USERPROFILE\.zcode\cli\db\db.sqlite"
+  'Pi'             = "$env:USERPROFILE\.pi"
+}
+foreach ($k in $paths.Keys) {
+  $p = $paths[$k]
+  if (Test-Path $p) {
+    $t = (Get-Item $p).LastWriteTime
+    "{0,-15} OK   {1}  {2}" -f $k, $t.ToString('MM-dd HH:mm'), $p
+  } else {
+    "{0,-15} --   (未安装/无数据)" -f $k
+  }
+}
+```
+
+### 3.2 探针各自读什么（排错时按这张表对）
+
+| Agent | 探针路径 | 识别到的信号 |
+|---|---|---|
+| DSH | `~/.dsh/sessions/**/session*.jsonl.zstd` | 会话、工具调用事件流（主数据源） |
+| Codex | `~/.codex/sessions/rollout-*.jsonl`、`~/.codex/session_index.jsonl` | 会话与工具事件；可再加 Hooks 实时推送 |
+| WorkBuddy | `~/.workbuddy/workbuddy.db`、`sessions/*.json`、`projects/` | 任务标题与状态 |
+| Claude Code | `~/.claude/projects/**/*.jsonl` | 会话与工具调用 |
+| Kimi Code | `~/.kimi-code/sessions/**/wire.jsonl` | 会话事件 |
+| GitHub Copilot | `~/.copilot/session-state/**/events.jsonl` | 会话事件 |
+| Grok Build | `~/.grok/sessions/**/chat_history.jsonl` | 会话事件 |
+| ZCode | `~/.zcode/cli/db/db.sqlite`（只读） | 会话记录 |
+| Pi | `~/.pi/*.jsonl` | 会话记录 |
+
+补充：`~/.cc-switch/cc-switch.db` 只用于读模型/供应商信息，不算 agent 阵容。
+
+### 3.3 核对「程序里真的认到了」
+
+```powershell
+$s = Invoke-RestMethod http://127.0.0.1:7788/state
+$s.agents | Select-Object id,name,state,title | Format-Table -AutoSize
+"agents=$(@($s.agents).Count)  feed=$(@($s.feed).Count)  rate=$($s.rate)"
+```
+
+判据：
+
+- 3.1 里标 `OK` 的 agent，3.3 的 `agents` 里**必须都能看到**（未运行的会暗显保留，但要在列表里）
+- 数量对不上 → 该 agent 的目录结构变了（版本升级改了落盘格式），按 3.2 的表核对实际文件名
+- `feed` 为空但 `agents` 有值 → 数据目录在、但没有最近 30 分钟内的真实调用；让它跑一次工具再验
+
+> **不要伪造 agent**。探针只认目录，认不到就是"没装/没数据"，不要为了凑数改代码或造会话文件；这与本项目的许可与隐私约定冲突。
+
+---
+
+## 4. 按这台机器的实际情况调布局
+
+同一套 HUD 在不同机器上要**改布局，不是改字体**。按分辨率、DPI、屏数三件事决定：
+
+| 机器情况 | 布局动作 |
+|---|---|
+| 4K 单屏（3840×2160） | 全屏壁纸；dpr 已由档位封顶（1.75），**密度** `1.2–1.4`，让环带与面板填满不留大空洞 |
+| 2K / 1080p 单屏 | 密度 `1.0–1.2`；面板高度会自动 clamp，不要手动拉伸 |
+| 笔记本高 DPI（缩放 125–150%） | 密度降到 `1.0`，避免面板字挤在一起；`devicePixelRatio` 跟随档位即可，不要再叠缩放 |
+| 双屏 / 三屏 | 壁纸**只挂一块屏**（第 7 节选屏），另一块留给工作区；两块都挂会翻倍吃显存 |
+| 竖屏 / 便携屏 | 换 `流式 FLOW` 或 `瀑布 CASCADE`（纵向结构），不要用 `星轨 ORBIT`（圆心在小宽度里会挤成一团） |
+| 21:9 超宽 | `瀑布 CASCADE` 或 `星云 NEBULA` 铺满；`神经 SYNAPSE` 在超宽下节点会被拉散 |
+| 远程桌面 / spacedesk 虚拟屏 | 档位 `省电`；打开「减少动效」停掉 ±2px 镜头漂移，虚拟屏上漂移会被放大成抖动 |
+
+可动的旋钮（都在壁纸设置面板里，改完立即生效、无需重启）：
+
+| 旋钮 | 作用 | 建议 |
+|---|---|---|
+| 性能档位 | dpr 与 `M_QP` 上限 | 按第 1 节选，先定档再调别的 |
+| 密度 | 粒子数、信息密度 | 大屏调高、小屏调低 |
+| 辉光 | bloom 强度 | 暗环境可降，避免糊住中心区 |
+| 减少动效 | 停漂移/降幅度 | 虚拟屏、晕动敏感、录屏时打开 |
+| 标签 | 是否显示文字标注 | 小屏建议关，减少重叠 |
+
+布局验收只有三条：**面板不重叠、画面无大块空洞、中心任务卡不被遮挡**。三条都过才进第 9 节调优。
+
+---
+
+## 5. 本地 agent 网关链路（布设前先理解它读什么）
 
 整条链**只在本机**，不出网：
 
@@ -99,7 +215,7 @@ ChatGPT 桌面版（UI Automation）           ─┘
 
 ---
 
-## 3. 一次装好（幂等，可重复执行）
+## 6. 一次装好（幂等，可重复执行）
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File dsh-hud\install.ps1
@@ -124,12 +240,11 @@ node: C:\Program Files\nodejs\node.exe
 
 ---
 
-## 4. 接到桌面上（含多屏选择）
+## 7. 接到桌面上（含多屏选择）
 
-1. `winget install --id rocksdanister.LivelyWallpaper`
-2. Lively → 添加壁纸 → **URL** → `http://127.0.0.1:7788/wall`
+1. Lively → 添加壁纸 → **URL** → `http://127.0.0.1:7788/wall`
    （或用 `dsh-hud\wall-proj` 作为壁纸工程）
-3. 选屏：默认**优先 iPad / spacedesk 虚拟屏，否则主屏**，由 `fix-wallpaper-screen.ps1` 在守护启动时自动执行
+2. 选屏：默认**优先 iPad / spacedesk 虚拟屏，否则主屏**，由 `fix-wallpaper-screen.ps1` 在守护启动时自动执行
 
 手动指定屏幕：
 
@@ -145,7 +260,7 @@ Lively.exe setwp --file "<Lively 库路径>" --monitor 3
 
 ---
 
-## 5. 可选：让 agent 的反应更快（Codex Hooks）
+## 8. 可选：让 agent 的反应更快（Codex Hooks）
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File dsh-hud\install-codex-hooks.ps1
@@ -159,36 +274,63 @@ powershell -NoProfile -ExecutionPolicy Bypass -File dsh-hud\install-codex-hooks.
 
 ---
 
-## 6. 验收（缺一项都不算装好）
+## 9. 多轮调优：直到显示效果最优
+
+**一轮不算完。** 按下面 4 轮跑，每轮都要有读数，不能凭"看起来还行"。
+
+### 第 1 轮 · 冒烟
 
 ```powershell
-# ① 服务活着
 (Invoke-RestMethod http://127.0.0.1:7788/stats) | Format-List clients,pageHidden,pageFps,pageErr,rssMB
-
-# ② 真有 agent 数据
-(Invoke-RestMethod http://127.0.0.1:7788/state) | Select-Object rate,@{n='agents';e={$_.agents.Count}},@{n='feed';e={$_.feed.Count}}
-
-# ③ 守护与端口
-Get-NetTCPConnection -LocalPort 7788 -State Listen
-Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*dsh-hud*server.mjs*' }
 ```
 
-判据：
+过：`pageErr` 为空、`clients` ≥1、`pageFps` > 0。不过：先修页面脚本错误，别调画质。
 
-| 项 | 期望 |
-|---|---|
-| `pageErr` | 空字符串（有内容就是页面脚本报错，先修这个） |
-| `pageFps` | 待命 20+；低于 15 说明档位选高了 |
-| `clients` | ≥1（Lively 那个客户端） |
-| `agents` | ≥1；全机 roster 会把未运行的 agent 暗显保留，0 才是不正常 |
-| `feed` | 有最近工具调用（名字 / 耗时 / ok） |
-| 可见终端窗口 | 0（后台必须零窗口） |
+### 第 2 轮 · 数据完整
 
-`/state` 里 `feed` 为空时，画面中心会显示「最近调用」而非「待命」——这是设计行为；但若 `rate` 长期为 0 且 `feed` 一直空，说明**这台机器没有接上任何 agent**，回第 2 节检查会话目录。
+```powershell
+$s = Invoke-RestMethod http://127.0.0.1:7788/state
+$s.agents | Format-Table id,name,state,title
+$s.feed | Select-Object -First 8 name,ms,ok,title
+```
+
+过：3.1 里 `OK` 的 agent 全部出现；`feed` 有真实工具名与耗时。
+
+### 第 3 轮 · 布局
+
+在壁纸上**看四个角与中心**：面板不重叠、无空洞、中心任务卡不被环带压住。不满足就按第 4 节换风格/调密度，然后重跑本轮。
+
+### 第 4 轮 · 稳态性能
+
+让它跑 10–30 分钟真实任务，再取：
+
+```powershell
+(Invoke-RestMethod http://127.0.0.1:7788/stats) | Select-Object pageFps,pageDpr,pageW,pageH,rssMB
+Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 2 -MaxSamples 5
+```
+
+| 指标 | 目标 | 不达标怎么办 |
+|---|---|---|
+| `pageFps` | ≥ 24（30 更佳） | 降一档 → 仍低就换低粒子风格 → 再降密度 |
+| 进程内存 | ≤ 1.5 GB | 关掉第二块屏的壁纸实例 |
+| 单核 CPU（工作时） | ≤ 45% | 同上；`M_QP` 会自动收敛，别手动锁死 |
+
+### 收敛判据与收工格式
+
+连续两轮四项都达标 → 收工。回报只贴这四行：
+
+```
+node -v        : v22.x
+档位 / 风格    : balanced / CASCADE
+pageFps/pageErr: 26.4 / (空)
+agents / feed  : 5 / 12
+```
+
+> 若第 4 轮连续两次不达标，**不要继续堆调参**：把机器配置、档位、`pageFps`、所选风格报回来，判定为"该机器不适合常驻"，改用 `省电` + 手动开壁纸。
 
 ---
 
-## 7. 故障矩阵
+## 10. 故障矩阵
 
 | 症状 | 根因 | 处置 |
 |---|---|---|
@@ -196,29 +338,33 @@ Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.Comm
 | agent 命令永不返回 / 会话卡住 | 同上：常驻进程占着 Job，Job 不空 | 用 `dsh-hud\stack.ps1` 清理重复实例；`install.ps1` 里已有 WMI `Win32_Process.Create` 逃逸 |
 | `desktop update: task inspection timed out` | 卡住的命令让任务排空检查 10 秒超时 | 先 `stack.ps1`，再重启会话 |
 | 7788 被占用 | 上一次的 node 没退干净 | `stack.ps1`（会按命令行精确匹配 `dsh-hud*server.mjs` 再杀） |
-| 白屏 / 一直显示「等待 dsh-hud 服务」 | 服务没起或 SSE 断了 | 看 `dsh-hud\server.log`；`/stats` 不通就 `start.ps1` |
+| 白屏 / 一直显示「等待 dsh-hud 服务」 | 服务没起、SSE 断了，或 WebView2 缺失 | 看 `dsh-hud\server.log`；`/stats` 不通就 `start.ps1`；WebView2 缺失按第 2 节装 |
+| Lively 装了但壁纸是纯色 | 没选 URL 或 URL 打错 | 重新添加 `http://127.0.0.1:7788/wall` |
 | 壁纸跑到别的屏 | 选屏脚本优先 spacedesk | `fix-wallpaper-screen.ps1` 或 `setwp --monitor N` |
-| 掉帧 | 档位过高 / 分辨率为 4K | 降一档；再调 `devicePixelRatio`、`LOAD` |
+| 掉帧 | 档位过高 / 4K / 双屏重复挂载 | 降档 → 减密度 → 只挂一块屏 |
 
 日志位置：`dsh-hud\server.log`（服务）、`recover.log`、`wallpaper-screen.log`、`unlock-reload.log`（均在 `.gitignore` 内，不要提交）。
 
 ---
 
-## 8. 给执行 agent 的硬性约定
+## 11. 给执行 agent 的硬性约定
 
 照着做，别自由发挥：
 
 1. **幂等优先**：`install.ps1`、`start.ps1`、`recover-wallpaper.cmd` 都可重复执行；不要手动改注册表或自启项。
 2. **不要从 agent 的命令里起常驻进程**（`node server.mjs`、`daemon.ps1`、Lively）。Windows 上它们会被塞进 Job，导致壁纸被杀或命令不返回。必须起时用 `stack.ps1` 的 `conhost --headless` 路径。
-3. **先数据后画面**：`/state` 没数据时不要调风格、调画质；那不是渲染问题。
-4. **改档位不重装**：档位写在 `bridge.js` 的 `HF_CFG.perf`，也可以直接在壁纸设置面板里点。
-5. **不碰凭据**：本项目只读会话与媒体状态，**不读**任何登录凭据 / cookie；如果你在执行时看到了 `credentials` 之类目录，跳过。
-6. **卸载走文档**：见 [INSTALL.md](../INSTALL.md#卸载干净)，顺序是「删自启 → 停守护 → 停 node → 删目录」，顺序反了守护会把 node 拉回来。
-7. **回报格式**：部署完只回报四项——`node -v`、所选档位、`/stats` 的 `pageFps`/`pageErr`、`/state` 的 `agents` 与 `feed` 数量。其余不用贴。
+3. **宿主要先装**：没有 Lively/WebView2 就不存在"显示效果"，不要拿浏览器截图当验收。
+4. **agent 只认真实目录**：不伪造会话、不改探针去凑阵容。
+5. **先数据后画面**：`/state` 没数据时不要调风格、调画质；那不是渲染问题。
+6. **改档位不重装**：档位写在 `bridge.js` 的 `HF_CFG.perf`，也可以直接在壁纸设置面板里点。
+7. **至少 4 轮验收**：冒烟 → 数据 → 布局 → 稳态，每轮留读数。
+8. **不碰凭据**：本项目只读会话与媒体状态，**不读**任何登录凭据 / cookie；看到 `credentials` 之类目录跳过。
+9. **卸载走文档**：见 [INSTALL.md](../INSTALL.md#卸载干净)，顺序是「删自启 → 停守护 → 停 node → 删目录」，顺序反了守护会把 node 拉回来。
+10. **回报格式**：只回报第 9 节那四行指标，其余不用贴。
 
 ---
 
-## 9. 换机器时的最小清单
+## 12. 换机器时的最小清单
 
 | 必须带走 | 不必带走 |
 |---|---|
@@ -226,4 +372,4 @@ Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.Comm
 | `README.md` / `INSTALL.md` / `NOTICE.md` / `LICENSE` / `LICENSE-MIT` | `*.log`、`.external.json`、`.media.json`、`*.bak*` |
 | 本文件（部署契约） | `bridge.js.bak*` 等编辑备份 |
 
-到新机器后：第 0 节四项检查 → 第 1 节选档 → 第 3 节安装 → 第 4 节接壁纸 → 第 6 节验收。
+到新机器后：第 0 节四项检查 → 第 1 节选档 → 第 2 节装宿主 → 第 3 节全量识别 agent → 第 4 节调布局 → 第 6 节安装 → 第 7 节接壁纸 → 第 9 节四轮验收。
