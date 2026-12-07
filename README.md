@@ -2,7 +2,7 @@
 
 **中文** | [English](README.en.md)
 
-![Version](https://img.shields.io/badge/version-0.1-blue)
+![Version](https://img.shields.io/badge/version-1.0.0-blue)
 ![Node](https://img.shields.io/badge/node-%E2%89%A522-339933)
 ![License](https://img.shields.io/badge/license-PolyForm%20NC%20%2B%20MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4)
@@ -96,7 +96,9 @@ Claude Code、Kimi、Copilot、Grok、ZCode、Pi 等进入同一个 worker 池�
 - **离屏后期管线**：场景先画进离屏缓冲再合成——bloom（缩到 26% 再放大叠加）、暗角、3px 扫描线、程序生成胶片颗粒；暗角/扫描线/颗粒预渲染进一张缓存 overlay，每帧只多一次 `drawImage`
 - **呼吸与运镜**：bloom 强度缓慢呼吸，整帧 ±2px 极慢漂移（开启「减少动效」时归零）
 - **自适应画质 `M_QP`**：每 0.9s 采样帧率，低于阈值自动降档（下限 0.35），同时联动 dpr 与粒子数
-- **三档性能档位**：`GPU 加速 · 高画质`（dpr 1.75）/ `平衡`（1.4）/ `省电 · 低占用`（1.0，`M_QP` 上限 0.45）
+- **四档画质**：`自动 · 按机器适配` / `电影 · 高画质`（dpr 2.0，`M_QP` 上限 1.0）/ `标准 · 平衡`（dpr 1.5，上限 0.8）/ `省电 · 低占用`（dpr 1.0，上限 0.45）
+  - 「自动」按 `hardwareConcurrency` 与 `deviceMemory` 判定：≥16 线程且 ≥8 GB → 电影；≥8 线程 → 标准；否则省电
+- **中心区可读性**：读数区加一层暗底 scrim，把面板从背景里隔出来；bloom 只在「电影」档开启，避免糊住中心
 - **静态层缓存**：各风格的背景离屏渲染后按「模式 + 尺寸 + dpr」缓存，只在变化时重绘
 
 

@@ -2,7 +2,7 @@
 
 [中文](README.md) | **English**
 
-![Version](https://img.shields.io/badge/version-0.1-blue)
+![Version](https://img.shields.io/badge/version-1.0.0-blue)
 ![Node](https://img.shields.io/badge/node-%E2%89%A522-339933)
 ![License](https://img.shields.io/badge/license-PolyForm%20NC%20%2B%20MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4)
@@ -88,7 +88,9 @@ Every style in `bridge.js` is driven by the same **real activity model**:
 - **Offscreen post pipeline** — bloom (downscale to 26%, upscale, additive), vignette, 3 px scanlines, procedural film grain; vignette/scanlines/grain are pre-rendered into one cached overlay, so compositing costs a single extra `drawImage`
 - **Breathing & drift** — bloom intensity breathes slowly; the whole frame drifts ±2 px (disabled with "reduce motion")
 - **Adaptive quality `M_QP`** — samples FPS every 0.9 s and steps quality down (floor 0.35), also driving dpr and particle counts
-- **Three perf tiers** — `GPU · high` (dpr 1.75) / `balanced` (1.4) / `saver · low` (1.0, `M_QP` capped at 0.45)
+- **Four quality tiers** — `auto · per-machine` / `cinematic · high` (dpr 2.0, `M_QP` cap 1.0) / `standard · balanced` (dpr 1.5, cap 0.8) / `saver · low` (dpr 1.0, cap 0.45)
+  - `auto` picks from `hardwareConcurrency` and `deviceMemory`: ≥16 threads and ≥8 GB → cinematic; ≥8 threads → standard; otherwise saver
+- **Readable centre** — a dark scrim isolates the readout from the scene; bloom only runs on the cinematic tier so it never smears the centre
 - **Cached static layers** — each mode's background is rendered offscreen and cached per mode + size + dpr
 
 
