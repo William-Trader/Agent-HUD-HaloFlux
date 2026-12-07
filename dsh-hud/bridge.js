@@ -397,6 +397,94 @@ function ingest(st) {
     return short(val, 56);
   }
 
+  /* bottom "main row" boxes are content-configurable: each slot picks a module */
+  const MODULES = {
+    now: { label: '现在任务', render(el, st) {
+      const sess = st.sessions || [], top = sess[0] || {}, tot = st.totals || {}, pend = top.currentTool;
+      let icon = '○', verb = '空闲', what = '等你安排任务';
+      if (pend) { icon = '▶'; verb = humanVerb(pend.name); what = humanObj(pend.name, pend.args) || '执行中…'; }
+      else if (top.status === 'thinking') { icon = '◐'; verb = '思考中'; what = top.title ? '话题：' + top.title : '整理下一步'; }
+      else if (top.status === 'tool' || (tot.activeTools || 0) > 0) { icon = '▶'; verb = '执行中'; what = '工具运行中'; }
+      const na = (st.agents || []).filter(a => a && a.active && a.state && a.state !== '空闲' && a.state !== '未运行' && a.state !== '未安装');
+      if (!pend && na.length) { const a = na[0]; icon = '◆'; verb = a.state; what = maskText(a.detail || a.name); }
+      else if (!pend && window.__EXT && window.__EXT.busy) { const g = (window.__EXT.apps || [])[0] || {}; icon = '◆'; verb = g.state === '执行中' ? '执行中' : '思考中'; what = maskText(g.snippet || 'ChatGPT'); }
+      const actAg = (st.agents || []).filter(a => a && a.active).length, actS = sess.filter(s => s && (s.status === 'tool' || s.status === 'thinking')).length, total = actAg + actS;
+      el.className = 'feed';
+      el.innerHTML = '<div class="mnow"><i>' + icon + '</i><b>' + esc(verb) + '</b>' + (total > 1 ? '<em class="mtag">' + total + ' 并行</em>' : '') + '</div>' +
+        '<div>' + esc(maskText(what)).slice(0, 60) + '</div>' +
+        (pend && pend.t0 ? '<div class="cap">已跑 ' + Math.max(1, Math.round((Date.now() - pend.t0) / 1000)) + ' 秒</div>' : '');
+    } },
+    tools: { label: '工具调用', render(el, st) {
+      const acts = (st.feed || []).slice().reverse().slice(0, 5);
+      el.className = 'feed';
+      el.innerHTML = acts.map(f => {
+        const tm = f.t ? new Date(f.t).toTimeString().slice(0, 5) : '';
+        return '<div class="' + (f.ok === false ? 'bad' : '') + '"><i>' + tm + '</i><b>' + humanVerb(f.name) + '</b>' + esc(maskText(humanObj(f.name, f.args))) + '</div>';
+      }).join('') || '<div>暂无动作</div>';
+    } },
+    rate: { label: '事件速率', render(el, st) {
+      const v = H.samples.length ? H.samples[H.samples.length - 1].v : 0;
+      el.className = 'feed';
+      el.innerHTML = '<div class="rate-head"><b id="mRateVal">' + v + '</b><span>evt/min</span></div><canvas id="mRate"></canvas>';
+    } },
+    mix: { label: '工具分布', render(el, st) {
+      const cnt = {}; for (const t of (H.tools || [])) { const k = humanVerb(t.name); cnt[k] = (cnt[k] || 0) + 1; }
+      const tops = Object.entries(cnt).sort((a, b) => b[1] - a[1]).slice(0, 3), mx = Math.max(1, ...tops.map(e => e[1]));
+      el.className = 'feed';
+      el.innerHTML = tops.map(e => '<div class="arow"><b>' + esc(e[0]) + '</b><i><span style="width:' + Math.max(2, Math.round(e[1] / mx * 100)) + '%"></span></i><em>x' + e[1] + '</em></div>').join('') || '<div class="arow"><b>暂无</b></div>';
+    } },
+    usage: { label: '用量·费用', render(el, st) {
+      const U = window.__USAGE; el.className = 'hf-use';
+      if (!U || !U.today) { el.innerHTML = '<div>读取中…</div>'; return; }
+      const tk = U.today.tokens || ((U.today.i || 0) + (U.today.o || 0) + (U.today.cr || 0) + (U.today.cw || 0));
+      const top = (U.agents || []).slice(0, 3);
+      el.innerHTML = '<div>今日 <b>' + fmtToks(tk) + '</b> tok · <b>' + fmtCost(U.today.costUsd || 0) + '</b> · ' + (U.today.calls || 0) + ' 次</div>' +
+        top.map(a => '<div><b>' + esc(a.name) + '</b> ' + fmtToks(a.tokens) + ' · ' + fmtCost(a.costUsd) + '</div>').join('');
+    } },
+    agents: { label: '其他 AI', render(el, st) {
+      const rows = []; for (const a of (st.agents || [])) {
+        if (!a || a.state === '未安装') continue;
+        const on = a.active ? ' on' : '';
+        const info = agentInfo(a) || (a.state || '');
+        rows.push('<div class="' + on + '"><i style="background:' + (a.color || '#8d939c') + '"></i><b>' + esc(a.name) + '</b><span class="t">' + esc(info) + '</span></div>');
+      }
+      el.className = 'feed'; el.innerHTML = rows.join('') || '<div>暂无</div>';
+    } },
+    progress: { label: '进度', render(el, st) {
+      const sess = st.sessions || [], top = sess[0] || {}, active = sess.filter(s => s && (s.status === 'tool' || s.status === 'thinking')).length;
+      el.className = 'hf-use';
+      el.innerHTML = '<div class="mnow"><b>第 ' + (top.turn || 0) + ' 轮 · ' + (top.steps || 0) + ' 步</b></div>' +
+        '<div>工具 ' + (top.tools || 0) + ' 次 · 报错 ' + (top.errors || 0) + ' 次</div>' +
+        '<div>' + sess.length + ' 会话' + (active > 1 ? ' · ' + active + ' 活跃' : '') + '</div>';
+    } },
+    sessions: { label: '会话', render(el, st) {
+      const rows = (st.sessions || []).slice(0, 4).map(s => '<div><b>' + esc(s && s.title ? short(s.title, 14) : '会话') + '</b> ' + (s && s.status === 'tool' ? '干活' : s && s.status === 'thinking' ? '思考' : '空闲') + '</div>');
+      el.className = 'feed'; el.innerHTML = rows.join('') || '<div>无活跃会话</div>';
+    } },
+    errors: { label: '报错', render(el, st) {
+      const bad = (st.feed || []).filter(f => f.ok === false).slice(-4).reverse();
+      el.className = 'feed';
+      el.innerHTML = bad.length ? bad.map(f => '<div class="bad"><b>' + humanVerb(f.name) + '</b>' + esc(maskText(humanObj(f.name, f.args)) || '') + '</div>').join('') : '<div><b>0</b> 报错 · 运行正常</div>';
+    } },
+    latency: { label: '耗时分布', render(el, st) {
+      const durs = (st.feed || []).map(f => f.ms).filter(m => m > 0).slice(0, 40);
+      const avg = durs.length ? Math.round(durs.reduce((a, b) => a + b, 0) / durs.length) : 0;
+      const mx = durs.length ? Math.max.apply(null, durs) : 0;
+      el.className = 'hf-use';
+      el.innerHTML = '<div class="mnow"><b>' + (avg >= 1000 ? (avg / 1000).toFixed(1) + 's' : avg + 'ms') + '</b> 均耗时</div>' +
+        '<div>最长 ' + (mx >= 1000 ? (mx / 1000).toFixed(1) + 's' : mx + 'ms') + ' · 样本 ' + durs.length + '</div>';
+    } }
+  };
+  const MAIN_ORDER = ['now', 'tools', 'rate', 'mix', 'usage', 'agents', 'progress', 'sessions', 'errors', 'latency'];
+  function renderMainModules(st) {
+    const cfg = (HF_CFG.panelMain && HF_CFG.panelMain.length === 4) ? HF_CFG.panelMain : ['now', 'tools', 'rate', 'mix'];
+    for (let i = 0; i < 4; i++) {
+      const el = document.getElementById('pm' + i); if (!el) continue;
+      const mo = MODULES[cfg[i]] || MODULES.now;
+      try { mo.render(el, st); } catch (e) {}
+    }
+  }
+
   function buildPanels() {
     const sec = document.querySelector('.panels');
     if (!sec) return;
@@ -404,13 +492,12 @@ function ingest(st) {
     wrap.id = 'hf-bottom';
     wrap.innerHTML = [
       '<section class="panels" id="hf-main">',
-      '<div class="p"><h3>现在任务</h3><div class="hf-now" id="hfNowIcon">○</div>',
-      '<div class="hf-nowtxt" id="hfNowVerb">空闲</div><div class="cap" id="hfNowWhat">等你安排任务</div>',
-      '<div class="cap" id="hfNowDur"></div><div class="cap" id="hfMulti"></div><div class="cap" id="hfSys"></div></div>',
-      '<div class="p"><h3>工具调用</h3><div class="feed" id="hfActs"></div></div>',
-      '<div class="p"><h3>事件速率</h3><div class="rate-head"><b id="mRateVal">0</b><span>evt/min</span></div><canvas id="mRate"></canvas></div>',
-      '<div class="p"><h3>工具分布</h3><div class="feed" id="mMix"></div></div>',
-      '</section>',
+      (function () {
+        const cfg = (HF_CFG.panelMain && HF_CFG.panelMain.length === 4) ? HF_CFG.panelMain : ['now', 'tools', 'rate', 'mix'];
+        let h = '';
+        for (let i = 0; i < 4; i++) { const mo = MODULES[cfg[i]] || MODULES.now; h += '<div class="p"><h3>' + mo.label + '</h3><div class="pbody" id="pm' + i + '"></div></div>'; }
+        return h;
+      })(),
       '<section class="panels hf-mini" id="hf-mini">',
       '<div class="p"><h3>硬件</h3><div class="hf-use" id="hfHW"></div></div>',
       '<div class="p"><h3>进度</h3><div class="hf-big" id="hfProg">第 0 轮</div>',
@@ -484,7 +571,27 @@ function ingest(st) {
       '#mMix .arow i span{display:block;height:100%;background:rgba(235,238,244,.85)}',
       '#mMix .arow em{font-style:normal;font-family:\"JetBrains Mono\",Consolas,monospace;font-weight:700;color:#b9bec7;width:2.6em;text-align:right;flex:none}',
       '#hf-mini canvas{display:block;width:100%;flex:1;min-height:0}',
-      '#mChatBody{justify-content:flex-start !important}'
+      '#mChatBody{justify-content:flex-start !important}',
+      '#hf-main .p .pbody{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-start;gap:1px}',
+      '#hf-main .pbody>div{font-size:9.5px;line-height:1.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#b9bec7}',
+      '#hf-main .pbody b{color:#e8eaee;font-weight:700}',
+      '#hf-main .pbody .bad{color:#ff7d8a}',
+      '#hf-main .pbody .cap{font-size:8.5px;color:#8d939c;white-space:normal;line-height:1.35}',
+      '#hf-main .pbody .mnow{display:flex;align-items:baseline;gap:6px}',
+      '#hf-main .pbody .mnow>i{font-style:normal;color:#8fe3ff;font-size:12px}',
+      '#hf-main .pbody .mnow b{font-size:15px;font-weight:800;color:#fff}',
+      '#hf-main .pbody .mtag{font:700 8px/1 ' + FONT + ';color:#0b0c0f;background:#8fe3ff;border-radius:2px;padding:2px 4px;font-style:normal;margin-left:auto}',
+      '#hf-main .pbody div i[style]{width:6px;height:6px;border-radius:50%;display:inline-block;margin-right:5px;vertical-align:middle;flex:none}',
+      '#hf-main .pbody div .t{color:#8d939c;margin-left:4px}',
+      '#hf-main .pbody .arow{display:flex;align-items:center;gap:6px}',
+      '#hf-main .pbody .arow b{width:4.1em;font-weight:400;color:#8d939c;flex:none}',
+      '#hf-main .pbody .arow i{flex:1;height:5px;background:rgba(255,255,255,.08);display:block;min-width:0;border-radius:2px}',
+      '#hf-main .pbody .arow i span{display:block;height:100%;background:rgba(235,238,244,.85)}',
+      '#hf-main .pbody .arow em{font-style:normal;color:#b9bec7;width:2.6em;text-align:right;flex:none}',
+      '#hf-main .pbody canvas{width:100%;flex:1;min-height:0}',
+      '#hf-main .pbody .rate-head{display:flex;align-items:baseline;gap:5px;margin-bottom:2px}',
+      '#hf-main .pbody .rate-head b{font:800 11px/1 ' + FONT + ';color:#fff}',
+      '#hf-main .pbody .rate-head span{font:600 9px/1 ' + FONT + ';color:#9aa0aa}'
     ].join('\n');
     document.head.appendChild(css);
     PANELS_READY = true;
@@ -537,6 +644,7 @@ function ingest(st) {
     }
   } catch (e) {}
     if (!PANELS_READY) buildPanels();
+    renderMainModules(st);
     try {
       const k2e = document.getElementById('k2'), k3e = document.getElementById('k3'), k4e = document.getElementById('k4');
       if (k2e) k2e.textContent = String((st.totals && st.totals.tools) || 0);
@@ -886,7 +994,7 @@ function ingest(st) {
     { id: 'aurora', name: '极光 AURORA' },
   ];
   const HF_CFG = (function () {
-    const d = { accent: '#8fe3ff', density: 1, labels: true, perf: 'balanced', glow: 0.6, quiet: false, colorMode: 'cat', bgMode: 'ink', bgTint: 0.6, panelStyle: 'glass' };
+    const d = { accent: '#8fe3ff', density: 1, labels: true, perf: 'balanced', glow: 0.6, quiet: false, colorMode: 'cat', bgMode: 'ink', bgTint: 0.6, panelStyle: 'glass', panelMain: ['now', 'tools', 'rate', 'mix'] };
     /* first run: pick a tier that matches the machine instead of assuming a GPU */
     try {
       const hw = navigator.hardwareConcurrency || 8;
@@ -1353,13 +1461,17 @@ function ingest(st) {
     const durs = now.calls.filter(function (c) { return c.ms > 0; }).map(function (c) { return c.ms; });
     const avg = durs.length ? Math.round(durs.reduce(function (a, b) { return a + b; }, 0) / durs.length) : 0;
     const maxd = durs.length ? Math.round(Math.max.apply(null, durs)) : 0;
+    /* real aggregate usage today (tokens / cost) from the /usage feed */
+    let tok = 0, cost = 0;
+    try { const U = window.__USAGE; if (U && U.today) { tok = U.today.tokens || ((U.today.i || 0) + (U.today.o || 0) + (U.today.cr || 0) + (U.today.cw || 0)); cost = U.today.costUsd || 0; } } catch (e) {}
     const cells = [
       ['调用', String(now.calls.length), accent],
       ['成功', String(okN), '#7ef0a8'],
       ['失败', String(badN), badN ? '#ff7d8a' : '#4a4e57'],
       ['均耗时', avg ? (avg >= 1000 ? (avg / 1000).toFixed(1) + 's' : avg + 'ms') : '—', '#c9d2e0'],
-      ['最长', maxd ? (maxd >= 1000 ? (maxd / 1000).toFixed(1) + 's' : maxd + 'ms') : '—', '#c9d2e0'],
-      ['速率', String(now.rate || 0), accent]
+      ['速率', String(now.rate || 0), accent],
+      ['今日tok', tok ? fmtToks(tok) : '—', '#c9d2e0'],
+      ['今日费', cost ? fmtCost(cost) : '—', '#f0a6c6']
     ];
     x.textBaseline = 'top'; x.textAlign = 'left';
     const cw = rw / cells.length;
@@ -1443,7 +1555,7 @@ function ingest(st) {
       x.textAlign = 'right';
       x.font = fsz(8.5, 500);
       x.fillStyle = live ? hexA(w.color, 0.9) : 'rgba(146,153,164,.42)';
-      x.fillText(ellip(w.calls.length ? (w.calls.length + ' 调用') : (w.state || ''), 14), rx + rw, yy + 1);
+      x.fillText(ellip(agentInfo(w), 14), rx + rw, yy + 1);
       x.textAlign = 'left';
       yy += pitch;
     });
@@ -1480,7 +1592,7 @@ function ingest(st) {
         id: 'a:' + a.id, name: a.name || 'AI', kind: 'ext', color: a.color || '#8d939c',
         state: stt, task: a.title || a.detail || '', dormant: dead,
         active: !dead && (!!a.active || /干活|执行|思考|生成|运行|使用中/.test(stt)),
-        tool: '', args: '', at: a.at || 0, feed: [], calls: []
+        tool: '', args: '', at: a.at || 0, feed: [], calls: [], model: a.model || ''
       });
     });
     workers.forEach(function (w) {
@@ -1488,6 +1600,16 @@ function ingest(st) {
       w.age = age;
       w.load = w.dormant ? 0 : (w.active ? 1 : Math.max(0, Math.min(1, Math.exp(-age / 90))));
       if (w.calls.length) w.load = Math.max(w.load, Math.max.apply(null, w.calls.map(function (c) { return Math.exp(-c.age / 120); })));
+    });
+    /* join the /usage aggregate (tokens / cost / calls / model) onto each worker so
+       the scene and readouts show real facts, not bare dots */
+    const uIdx = {};
+    try { const U = window.__USAGE; if (U && U.agents) { for (const x of U.agents) uIdx[x.id] = x; } } catch (e) {}
+    workers.forEach(function (w) {
+      const key = w.kind === 'sess' ? 'dsh' : String(w.id || '').replace('a:', '');
+      const u = uIdx[key];
+      w.u = u ? { tokens: u.tokens || 0, cost: u.costUsd || 0, calls: u.calls || 0, hit: u.hit || 0 } : null;
+      if (!w.model && u && u.models && u.models[0]) w.model = u.models[0].model;
     });
     workers.sort(function (a, b) { return (b.load - a.load) || (b.at - a.at); });
 
@@ -1627,6 +1749,19 @@ function ingest(st) {
   function durLabel(c) {
     if (!c.ms) return '';
     return c.ms >= 1000 ? (c.ms / 1000).toFixed(1) + 's' : Math.round(c.ms) + 'ms';
+  }
+  /* real per-agent facts (model / tokens / cost / calls) from the /usage feed */
+  function fmtToks(n) { if (!n) return ''; return n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(0) + 'k' : '' + n; }
+  function fmtCost(c) { if (!c) return ''; return '$' + (c < 0.01 ? c.toFixed(3) : c < 1 ? c.toFixed(2) : c.toFixed(0)); }
+  function shortMdl(m) { m = String(m || ''); m = m.replace(/^[\w.-]+\//, ''); return (m.split(/[-\s(]/)[0] || '').slice(0, 16); }
+  function agentInfo(w) {
+    const b = [];
+    if (w.model) b.push(shortMdl(w.model));
+    if (w.u) { if (w.u.tokens) b.push(fmtToks(w.u.tokens) + 'tok'); if (w.u.cost) b.push(fmtCost(w.u.cost)); }
+    const c = (w.calls && w.calls.length) || (w.u && w.u.calls) || 0;
+    if (c) b.push(c + '次');
+    if (!b.length && w.state) b.push(w.state);
+    return b.join(' · ');
   }
   /* ============================================================
      COLOUR + LIVE-TIMING PLUMBING (shared by every style)
@@ -2232,7 +2367,7 @@ function ingest(st) {
         x.fillText(ellip(o.wk.name, 14), o.X, o.Y - R * 0.62 - 10 * LBL);
         x.font = fsz(8, 500);
         x.fillStyle = 'rgba(168,176,190,' + (a * 0.78) + ')';
-        x.fillText((o.wk.calls.length ? o.wk.calls.length + ' 调用 · ' : '') + (o.wk.state || ''), o.X, o.Y - R * 0.62 + 1 * LBL);
+        x.fillText(agentInfo(o.wk), o.X, o.Y - R * 0.62 + 1 * LBL);
         x.textAlign = 'left';
       }
     });
@@ -2512,7 +2647,7 @@ function ingest(st) {
         x.fillStyle = o.load > 0.25 ? 'rgba(244,247,252,' + a + ')' : 'rgba(206,214,226,' + (a * 0.6) + ')';
         x.fillText(ellip(o.wk.name, 16), o.X + somaR + 7 * LBL, o.Y - 2 * LBL);
         x.font = fsz(8, 500); x.fillStyle = 'rgba(176,184,198,' + (a * 0.8) + ')';
-        x.fillText((o.wk.calls.length ? o.wk.calls.length + ' 调用 · ' : '') + (o.wk.state || ''), o.X + somaR + 7 * LBL, o.Y + 11 * LBL);
+        x.fillText(agentInfo(o.wk), o.X + somaR + 7 * LBL, o.Y + 11 * LBL);
       }
     });
 
@@ -2632,7 +2767,7 @@ function ingest(st) {
       x.fillText(ellip(wk.name, cols > 7 ? 10 : 13), 0, cols > 7 ? 0 : -plateH * 0.14);
       if (cols <= 7) {
         x.font = fsz(7.5, 500); x.fillStyle = hexA(col, a * 0.66);
-        x.fillText(wk.calls.length ? (wk.calls.length + ' 调用') : (wk.state || ''), 0, plateH * 0.28);
+        x.fillText(agentInfo(wk), 0, plateH * 0.28);
       }
       x.restore();
       x.textAlign = 'left'; x.textBaseline = 'alphabetic';
@@ -2822,7 +2957,7 @@ function ingest(st) {
         x.fillStyle = load > 0.25 ? 'rgba(244,247,252,' + a + ')' : 'rgba(206,214,226,' + (a * 0.6) + ')';
         x.fillText(ellip(wk.name, 16), lx, ly);
         x.font = fsz(8, 500); x.fillStyle = 'rgba(176,184,198,' + (a * 0.8) + ')';
-        x.fillText((wk.calls.length ? wk.calls.length + ' 调用 · ' : '') + (wk.state || ''), lx, ly + 12 * LBL);
+        x.fillText(agentInfo(wk), lx, ly + 12 * LBL);
       }
     });
 
@@ -3163,6 +3298,40 @@ function ingest(st) {
     bgNote.textContent = '背景＝整幅场景与下方信息面板共用的底色；选「跟随主色」时二者一起染上主色，面板风格（玻璃 / 实色 / 描线）与上方画面统一。';
     secBg.appendChild(bgNote);
 
+    /* ---- 2d. main-row panel content: pick what each of the 4 boxes shows ---- */
+    const secPanel = SEC('面板 / PANELS', '下方四框内容');
+    const pmWrap = document.createElement('div');
+    function renderPanelPickers() {
+      pmWrap.textContent = '';
+      const cfg = (HF_CFG.panelMain && HF_CFG.panelMain.length === 4) ? HF_CFG.panelMain : ['now', 'tools', 'rate', 'mix'];
+      for (let i = 0; i < 4; i++) {
+        const row = document.createElement('div');
+        row.className = 'hfs-row';
+        row.appendChild(document.createTextNode('框 ' + (i + 1)));
+        const sel = document.createElement('select');
+        MAIN_ORDER.forEach(function (mid) {
+          const op = document.createElement('option');
+          op.value = mid; op.textContent = MODULES[mid].label; op.selected = cfg[i] === mid;
+          sel.appendChild(op);
+        });
+        sel.onchange = function () {
+          if (!HF_CFG.panelMain || HF_CFG.panelMain.length !== 4) HF_CFG.panelMain = cfg.slice();
+          HF_CFG.panelMain[i] = sel.value;
+          hfSaveCfg();
+          PANELS_READY = false;
+          try { renderPanels(LAST_STATE || { sessions: [], agents: [], feed: [], totals: {} }); } catch (e) {}
+        };
+        row.appendChild(sel);
+        pmWrap.appendChild(row);
+      }
+    }
+    renderPanelPickers();
+    secPanel.appendChild(pmWrap);
+    const pNote = document.createElement('div');
+    pNote.className = 'hfs-note';
+    pNote.textContent = '下方主行四个框可各自切换内容（现在任务 / 工具调用 / 事件速率 / 工具分布 / 用量费用 / 其他AI / 进度 / 会话 / 报错 / 耗时分布），即时生效并保存。';
+    secPanel.appendChild(pNote);
+
     /* ---- 3. density / glow ---- */
     const secFeel = SEC('观感 / FEEL', '即时生效');
     const dRow = document.createElement('div');
@@ -3255,6 +3424,7 @@ function ingest(st) {
     body.insertBefore(secPost, body.firstChild);
     body.insertBefore(secStyle, body.firstChild);
     body.insertBefore(secPre, body.firstChild);
+    body.insertBefore(secPanel, body.firstChild);
     body.insertBefore(secBg, body.firstChild);
     body.insertBefore(secCM, body.firstChild);
     body.insertBefore(secColor, body.firstChild);

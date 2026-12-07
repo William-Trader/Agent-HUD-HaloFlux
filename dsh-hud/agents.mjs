@@ -551,25 +551,39 @@ function probePi(now) {
 
 let cache = { at: 0, data: [] };
 
+/* activity-aware polling schedule: each agent is re-probed on its own cadence.
+   Busy agents refresh ~1s (near-realtime), idle ~4s, dormant ~15s — the many idle
+   agents stop hammering the disk, while live ones stay responsive. */
+const _pcache = new Map();
+function _ttlFor(a) {
+  const st = String((a && a.state) || '');
+  if (/干活|思考|输出|执行|生成|运行|使用中/.test(st)) return 900;
+  if (/未运行|未安装|无数据|离线/.test(st)) return 15000;
+  return 4000;
+}
+const PROBE_SCHEDULE = [
+  ['codex', probeCodex], ['workbuddy', probeWorkBuddy], ['claude', probeClaude], ['kimi', probeKimi],
+  ['copilot', probeCopilot], ['grokbuild', probeGrok], ['zcode', probeZCode], ['pi', probePi]
+];
 export function collectAgents(force = false) {
   const now = Date.now();
-  if (!force && now - cache.at < 2000) return cache.data;
+  if (!force && now - cache.at < 400) return cache.data;   // coarse guard against burst calls
   const list = [];
-  try { list.push(probeCodex(now)); } catch (e) {}
-  try { list.push(probeWorkBuddy(now)); } catch (e) {}
-  try { list.push(probeClaude(now)); } catch (e) {}
-  try { list.push(probeKimi(now)); } catch (e) {}
-  try { list.push(probeCopilot(now)); } catch (e) {}
-  try { list.push(probeGrok(now)); } catch (e) {}
-  try { list.push(probeZCode(now)); } catch (e) {}
-  try { list.push(probePi(now)); } catch (e) {}
+  for (let i = 0; i < PROBE_SCHEDULE.length; i++) {
+    const id = PROBE_SCHEDULE[i][0], fn = PROBE_SCHEDULE[i][1];
+    const hit = _pcache.get(id);
+    if (!force && hit && now < hit.nextAt) { list.push(hit.a); continue; }
+    let ag = null;
+    try { ag = fn(now); } catch (e) { ag = hit && hit.a; }
+    if (ag) { _pcache.set(id, { a: ag, nextAt: now + _ttlFor(ag) }); list.push(ag); }
+    else if (hit) { list.push(hit.a); }
+  }
   /* a worker is "active" only when its shown state is a busy state and it is not
      dormant — removes the "idle but active" mismatch across the whole chain */
-  for (const a of list) {
-    if (!a) continue;
-    const st = String(a.state || '');
-    const busy = /干活|思考|输出|执行|生成|运行|使用中/.test(st) && !/未运行|未安装|无数据|离线/.test(st);
-    a.active = !!busy;
+  for (const ag of list) {
+    if (!ag) continue;
+    const st = String(ag.state || '');
+    ag.active = /干活|思考|输出|执行|生成|运行|使用中/.test(st) && !/未运行|未安装|无数据|离线/.test(st);
   }
   cache = { at: now, data: list };
   return list;
