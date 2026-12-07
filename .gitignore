@@ -1,0 +1,13 @@
+dsh-hud/shots/
+dsh-hud/.external.json
+dsh-hud/.media.json
+*.bak
+node_modules/
+.DS_Store
+Thumbs.db
+dsh-hud/*.log
+dsh-hud/daemon.lock
+dsh-hud/.workbuddy.json
+dsh-hud/_archive-vbs/
+*.bak-*
+dsh-hud/bridge.js.bak*

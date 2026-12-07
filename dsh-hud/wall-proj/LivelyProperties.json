@@ -1,0 +1,11 @@
+﻿{
+  "viewMode": { "type": "dropdown", "text": "显示风格", "items": ["流式 FLOW", "星云 NEBULA", "星轨 ORBIT", "神经 SYNAPSE", "瀑布 CASCADE", "极光 AURORA"], "value": 0 },
+  "renderQuality": { "type": "dropdown", "text": "性能档位", "items": ["省电 · 24 FPS", "平衡 · 40 FPS", "高清 · 60 FPS"], "value": 1 },
+  "themeColor": { "type": "dropdown", "text": "主题强调色", "items": ["随视图", "紫罗兰", "冰蓝", "薄荷绿", "琥珀", "玫瑰"], "value": 0 },
+  "detailDensity": { "type": "slider", "text": "图形细节 (%)", "min": 40, "max": 160, "step": 10, "value": 100 },
+  "sceneLabels": { "type": "checkbox", "text": "显示场景标签", "value": true },
+  "idleAgents": { "type": "checkbox", "text": "显示待命 Agent", "value": true },
+  "taskPrivacy": { "type": "checkbox", "text": "隐藏任务内容", "value": false },
+  "reducedMotion": { "type": "checkbox", "text": "减少动态效果", "value": false },
+  "desktopPanels": { "type": "checkbox", "text": "显示任务和事件面板", "value": true }
+}

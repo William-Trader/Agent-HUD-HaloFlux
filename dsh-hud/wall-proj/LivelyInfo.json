@@ -1,0 +1,13 @@
+{
+  "AppVersion": "2.2.1.0",
+  "Title": "AGENT TERMINAL",
+  "Thumbnail": "",
+  "Preview": "",
+  "Desc": "AGENT TERMINAL - personal agent animated display terminal. Real-time multi-agent visualization (flow / nebula / orbital / grid) driven by live session activity. Needs the data service on 127.0.0.1:7788. Original work: HALOFLUX by Ryder191 (RYDER CODE / Ms MAIKEBAIs CAT) - https://github.com/Ryder191/haloflux . Bilibili: 麦克白夫人的猫 . Integration: 竹子Away (ACyCar1o). Based on HALOFLUX. Noncommercial use only.",
+  "Author": "竹子Away (ACyCar1o)",
+  "License": "Visual: PolyForm Noncommercial 1.0.0 (HALOFLUX by Ryder191) / Scripts: MIT",
+  "Contact": "https://space.bilibili.com/8124574",
+  "Type": 1,
+  "Arguments": "--system-information --pause-event true",
+  "FileName": "index.html"
+}
