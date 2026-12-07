@@ -51,6 +51,47 @@ progress / usage & cost / session desk / today's best / other AI.*
 *Local player: reads the Windows media session (QQ Music / Spotify, ...), with prev / play-pause / next.*
 
 
+## Display modes (6)
+
+Every style in `bridge.js` is driven by the same **real activity model**:
+
+| Signal | Source |
+|---|---|
+| `workers` | Every agent on this machine (DSH sessions + Codex / WorkBuddy / Claude Code / ChatGPT probes). Idle agents stay visible but dimmed; whoever works lights up. |
+| `calls` | Real tool calls (name / duration / ok), attached to their worker and sorted by time. |
+| `load` | Recency-weighted exponential decay, so recent activity keeps a glow. |
+| Current task | The busy worker; when nothing is live the centre shows **"last call + tool + duration"** instead of an idle placeholder. |
+
+| Style | How it renders real work |
+|---|---|
+| **FLOW** (default) | The original upstream stream view; event rate drives the ring and beams |
+| **NEBULA** | One cloud per worker; every call spawns a labelled bubble that spirals out and fades |
+| **ORBIT** | Central star = focus, other workers are planets with comet tails, every call a satellite |
+| **SYNAPSE** | Axons and myelin segments carry depolarisation bands with refractory tails; firing rate follows real `load` |
+| **CASCADE** | One channel per worker; each call is a labelled droplet, ripples sized by the real duration |
+| **AURORA** | Light bands = workers; thickness and amplitude follow `load`, each call is a travelling knot |
+
+![NEBULA](docs/screenshots/modes/cloud.png)
+
+*NEBULA: the cloud field fills the frame, each cloud labelled with a real agent and its latest call.*
+
+| | |
+|---|---|
+| ![ORBIT](docs/screenshots/modes/orbital.png) | ![SYNAPSE](docs/screenshots/modes/grid.png) |
+| **ORBIT** | **SYNAPSE** |
+| ![CASCADE](docs/screenshots/modes/dash.png) | ![AURORA](docs/screenshots/modes/aurora.png) |
+| **CASCADE** | **AURORA** |
+
+## Image quality & performance
+
+- **Graded stage light** — themed modes no longer paint flat black; measured background luminance rose from ~5 to 30–48, which is what makes the post FX visible at all
+- **Offscreen post pipeline** — bloom (downscale to 26%, upscale, additive), vignette, 3 px scanlines, procedural film grain; vignette/scanlines/grain are pre-rendered into one cached overlay, so compositing costs a single extra `drawImage`
+- **Breathing & drift** — bloom intensity breathes slowly; the whole frame drifts ±2 px (disabled with "reduce motion")
+- **Adaptive quality `M_QP`** — samples FPS every 0.9 s and steps quality down (floor 0.35), also driving dpr and particle counts
+- **Three perf tiers** — `GPU · high` (dpr 1.75) / `balanced` (1.4) / `saver · low` (1.0, `M_QP` capped at 0.45)
+- **Cached static layers** — each mode's background is rendered offscreen and cached per mode + size + dpr
+
+
 ## Typography
 
 One stack everywhere: **JetBrains Mono (digits/Latin) → MiSans → HarmonyOS Sans SC → Microsoft YaHei**.

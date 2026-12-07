@@ -14,6 +14,8 @@
 - 基于 **dsh-hud-haloflux**（竹子Away / ACyCar1o）与视觉原作 **HALOFLUX**（Ryder191）整理转发，非原创。
 - 版本号重置为 `0.1`；未经明确要求不递增版本。
 - 补充「来源与鸣谢」：README 中英双语 + `NOTICE.md` 新增来源章节；许可完全沿用原项目（`dsh-hud/` MIT，`haloflux/` PolyForm NC 1.0.0）。
+- **渲染同步至 2.1.2**：6 种显示风格共用同一套真实活动模型（`workers` / `calls` / `load` / 最近调用）；新增分级光照底与离屏后期管线（bloom、暗角、扫描线、颗粒）；新增自适应画质 `M_QP` 与三档性能档位。
+- **README 重写**：新增「显示风格（6 种）」「画面质感与性能」两节，附 5 张实拍风格图 `docs/screenshots/modes/`。
 - 以下为基座项目历史版本（保留原样，便于追溯）。
 
 ---

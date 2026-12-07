@@ -59,6 +59,47 @@ Claude Code、Kimi、Copilot、Grok、ZCode、Pi 等进入同一个 worker 池�
 *本地播放器：读取 Windows 媒体会话（QQ 音乐 / Spotify 等），可上一首 / 播放暂停 / 下一首。*
 
 
+## 显示风格（6 种）
+
+`bridge.js` 里所有风格共用同一套**真实活动模型**，只是画法不同：
+
+| 信号 | 来源 |
+|---|---|
+| `workers` | 本机全部 agent 阵容（DSH 会话 + Codex / WorkBuddy / Claude Code / ChatGPT 等外部探针），**未运行的暗显保留**，谁在干活谁亮 |
+| `calls` | 真实工具调用（工具名 / 耗时 / 成功与否），按所属 worker 挂载、按时间排序 |
+| `load` | 按最后活动时间做指数衰减，空闲一段时间内仍有余辉 |
+| 当前任务 | 正在执行的 worker；**没有实时调用时不显示「待命」，而是显示「最近调用 + 工具名 + 耗时」** |
+
+| 风格 | 怎么表现真实工作 |
+|---|---|
+| **流式 FLOW**（默认） | 上游原始流式视图，事件速率驱动环带与光束 |
+| **星云 NEBULA** | 每个 worker 一团云，每次工具调用在云心生成一个带工具名与耗时的云泡，向外螺旋漂移并衰减 |
+| **星轨 ORBIT** | 中心恒星＝当前焦点，其余 worker 是带彗尾的行星，每次调用是绕行星的卫星，历史调用组成外圈小行星带 |
+| **神经 SYNAPSE** | 轴突 + 髓鞘节段，动作电位是沿纤维移动的去极化亮带与不应期拖尾，末梢释放递质粒子，放电频率由真实 `load` 调制 |
+| **瀑布 CASCADE** | 每个 worker 一条水道，每次调用是一颗带标签的水滴，落水涟漪按真实耗时生成 |
+| **极光 AURORA** | 光带＝worker，厚度与振幅随 `load` 变化，每次调用是沿光带流动的光结 |
+
+![星云 NEBULA](docs/screenshots/modes/cloud.png)
+
+*星云 NEBULA：多云结构铺满画面，每团云标注真实 agent 与最近调用。*
+
+| | |
+|---|---|
+| ![星轨 ORBIT](docs/screenshots/modes/orbital.png) | ![神经 SYNAPSE](docs/screenshots/modes/grid.png) |
+| **星轨 ORBIT** | **神经 SYNAPSE** |
+| ![瀑布 CASCADE](docs/screenshots/modes/dash.png) | ![极光 AURORA](docs/screenshots/modes/aurora.png) |
+| **瀑布 CASCADE** | **极光 AURORA** |
+
+## 画面质感与性能
+
+- **分级光照底**：五种主题风格不再刷纯黑，改为「分级墨色 + 主光 + 地平线雾」，实测背景亮度从 ~5 提到 30–48，后期滤镜才有意义
+- **离屏后期管线**：场景先画进离屏缓冲再合成——bloom（缩到 26% 再放大叠加）、暗角、3px 扫描线、程序生成胶片颗粒；暗角/扫描线/颗粒预渲染进一张缓存 overlay，每帧只多一次 `drawImage`
+- **呼吸与运镜**：bloom 强度缓慢呼吸，整帧 ±2px 极慢漂移（开启「减少动效」时归零）
+- **自适应画质 `M_QP`**：每 0.9s 采样帧率，低于阈值自动降档（下限 0.35），同时联动 dpr 与粒子数
+- **三档性能档位**：`GPU 加速 · 高画质`（dpr 1.75）/ `平衡`（1.4）/ `省电 · 低占用`（1.0，`M_QP` 上限 0.45）
+- **静态层缓存**：各风格的背景离屏渲染后按「模式 + 尺寸 + dpr」缓存，只在变化时重绘
+
+
 ## 字体规范
 
 全站统一：**JetBrains Mono（数字/英文）→ MiSans → HarmonyOS Sans SC → 微软雅黑**。

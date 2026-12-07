@@ -938,15 +938,13 @@ function ingest(st) {
     document.querySelectorAll('.hf-mode-btn,.hfs-mb').forEach(function (b) { b.classList.toggle('on', b.dataset.mode === HF_MODE); });
   }
 /* ============================================================
-     DISPLAY MODES — one aesthetic per mode.
-     The style carries the feeling of intelligence; the content is
-     always the agent's real operation (task, tool, agents, rate).
-     flow    : native HALOFLUX 3D stream (untouched)
-     cloud   : NEBULA   星云   — luminous gas, nuclei, filaments
-     orbital : ORBIT    星轨   — bodies on orbits, crest = current task
-     grid    : SYNAPSE  神经   — tissue that fires where work happens
-     dash    : CASCADE  瀑布   — falling curtains, splash on each call
-     aurora  : AURORA   极光   — drifting ribbons of light
+     DISPLAY MODES — each style carries the agent's real work.
+     Every mode renders the same four real signals differently:
+       1. workers      — every agent on this machine (DSH + external)
+       2. calls        — the actual tool calls (name / duration / ok)
+       3. load         — recency-weighted activity per worker
+       4. current task — the worker doing something right now
+     Styles: NEBULA 星云 · ORBIT 星轨 · SYNAPSE 神经 · CASCADE 瀑布 · AURORA 极光
      ============================================================ */
 
   /* ---------- shared toolkit ---------- */
@@ -967,6 +965,75 @@ function ingest(st) {
     GLOW.set(color, c);
     return c;
   }
+  const F_DISPLAY = '"Bahnschrift SemiCondensed","Segoe UI Semibold","DIN Alternate",Segoe UI,sans-serif';
+  const FX = { scene: null, bloom: null, overlay: null, key: '' };
+  function ensureFX(w, h, dpr) {
+    const key = w + 'x' + h + 'x' + dpr;
+    if (FX.key === key && FX.scene) return FX;
+    FX.key = key;
+    const mk = function (sc) {
+      const c = document.createElement('canvas');
+      c.width = Math.max(2, Math.round(w * dpr * sc));
+      c.height = Math.max(2, Math.round(h * dpr * sc));
+      return c;
+    };
+    FX.scene = mk(1);
+    FX.bloom = mk(0.26);
+
+    /* one cached overlay: lens vignette + scanlines + film grain */
+    const o = document.createElement('canvas');
+    o.width = Math.round(w * dpr); o.height = Math.round(h * dpr);
+    const g = o.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const vg = g.createRadialGradient(w * 0.5, h * 0.46, Math.min(w, h) * 0.30, w * 0.5, h * 0.5, Math.max(w, h) * 0.80);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(0.55, 'rgba(0,0,0,0.20)');
+    vg.addColorStop(1, 'rgba(0,0,0,0.66)');
+    g.fillStyle = vg; g.fillRect(0, 0, w, h);
+    g.fillStyle = 'rgba(0,0,0,0.085)';
+    for (let y = 0; y < h; y += 3) g.fillRect(0, y, w, 1);
+    const tile = document.createElement('canvas'); tile.width = tile.height = 128;
+    const tg = tile.getContext('2d');
+    const id = tg.createImageData(128, 128);
+    for (let i = 0; i < id.data.length; i += 4) {
+      const v = 200 + Math.random() * 55;
+      id.data[i] = v; id.data[i + 1] = v; id.data[i + 2] = v;
+      id.data[i + 3] = 34 + Math.random() * 34;
+    }
+    tg.putImageData(id, 0, 0);
+    g.globalAlpha = 0.55;
+    g.fillStyle = g.createPattern(tile, 'repeat');
+    g.fillRect(0, 0, w, h);
+    g.globalAlpha = 1;
+    FX.overlay = o;
+    return FX;
+  }
+  function composite(x, c, fx, qp) {
+    const tt = performance.now() / 1000;
+    /* a very slow camera drift + breathing bloom keeps the frame from reading as a static sticker */
+    const ox = HF_CFG.quiet ? 0 : Math.sin(tt * 0.21) * 2.2;
+    const oy = HF_CFG.quiet ? 0 : Math.cos(tt * 0.17) * 1.5;
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    x.globalCompositeOperation = 'source-over';
+    x.globalAlpha = 1;
+    x.fillStyle = '#03040a';
+    x.fillRect(0, 0, c.width, c.height);
+    x.drawImage(fx.scene, ox, oy);
+    if (qp > 0.5) {
+      const b = fx.bloom.getContext('2d');
+      b.setTransform(1, 0, 0, 1, 0, 0);
+      b.globalCompositeOperation = 'source-over';
+      b.clearRect(0, 0, fx.bloom.width, fx.bloom.height);
+      b.drawImage(fx.scene, 0, 0, fx.bloom.width, fx.bloom.height);
+      x.globalCompositeOperation = 'lighter';
+      x.globalAlpha = HF_CFG.quiet ? 0.5 : (0.46 + 0.10 * Math.sin(tt * 0.7));
+      x.drawImage(fx.bloom, ox, oy, c.width, c.height);
+      x.globalAlpha = 1;
+      x.globalCompositeOperation = 'source-over';
+    }
+    if (fx.overlay) x.drawImage(fx.overlay, 0, 0);
+  }
+
   function gA(a) { return Math.max(0, Math.min(1, a * (HF_CFG.glow == null ? 1 : HF_CFG.glow))); }
   function blitGlow(x, color, cx, cy, rad, a) {
     const aa = gA(a);
@@ -976,80 +1043,56 @@ function ingest(st) {
     x.drawImage(s, cx - rad, cy - rad, rad * 2, rad * 2);
     x.globalAlpha = 1;
   }
-  let M_T = 0, M_DT = 1 / 60, M_PREV = 0;
-  const M_SM = new Map();
-  function msm(k, tgt, rate) {
-    const cur = M_SM.has(k) ? M_SM.get(k) : tgt;
-    const v = cur + (tgt - cur) * (1 - Math.exp(-rate * M_DT));
-    M_SM.set(k, v);
-    return v;
+  let M_T = 0, M_DT = 1 / 60, M_PREV = 0, M_QP = 1, M_FPS = 60, M_FPS_AT = 0, M_FRAMES = 0;
+  function dens(base) {
+    const d = (HF_CFG.density == null ? 1 : HF_CFG.density) * M_QP;
+    return Math.max(1, Math.round(base * d));
   }
-  function dens(base, lo, hi) {
-    const d = HF_CFG.density == null ? 1 : HF_CFG.density;
-    return Math.max(lo, Math.min(hi, Math.round(base * d)));
+  const BG_CACHE = new Map();
+  function bgLayer(key, w, h, dpr, paint) {
+    const rec = BG_CACHE.get(key);
+    if (rec && rec.w === w && rec.h === h && rec.dpr === dpr) return rec.c;
+    const c = rec ? rec.c : document.createElement('canvas');
+    c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+    const g = c.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    paint(g);
+    BG_CACHE.set(key, { c: c, w: w, h: h, dpr: dpr });
+    if (BG_CACHE.size > 12) BG_CACHE.clear();
+    return c;
   }
+  /* graded ink + key light: the scene must carry light before any post FX reads */
+  function stageBg(g, w, h, box, hue) {
+    const bg = g.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#0a0e1a');
+    bg.addColorStop(0.45, '#070a13');
+    bg.addColorStop(1, '#03040a');
+    g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    blitGlow(g, hue, w * 0.5, box.y + box.h * 0.40, Math.max(w, h) * 0.52, 0.32);
+    blitGlow(g, '#0d1a33', w * 0.18, box.bot, Math.max(w, h) * 0.34, 0.5);
+    const hz = g.createLinearGradient(0, box.bot - 110, 0, box.bot + 40);
+    hz.addColorStop(0, 'rgba(0,0,0,0)');
+    hz.addColorStop(1, hexA(hue, 0.13));
+    g.fillStyle = hz; g.fillRect(0, box.bot - 110, w, 150);
+  }
+
   function modeBox(w, h) {
-    const top = 84, bottom = h - 28;
+    const top = 84, bottom = h - 26;
     return { x: 0, y: top, w: w, h: Math.max(180, bottom - top), cx: w / 2, cy: (top + bottom) / 2, top: top, bot: bottom };
   }
-  function modeNow() {
-    const st = LAST_STATE || {};
-    const sessions = st.sessions || [];
-    const agents = (st.agents || []).filter(Boolean);
-
-    /* agent-agnostic: every worker on this machine is a first-class citizen.
-       DSH sessions and external agents (Codex / WorkBuddy / Claude Code / ...)
-       go into one pool; the focus is whoever is actually working right now. */
-    const pool = [];
-    agents.forEach(function (a) {
-      pool.push({
-        kind: 'ext', id: 'a:' + a.id, name: a.name || 'AI', color: a.color || '#8d939c',
-        active: !!a.active, state: a.state || '', task: a.title || a.detail || '',
-        tool: '', args: '', at: a.at || 0
-      });
-    });
-    sessions.forEach(function (s) {
-      const pend = s.currentTool || null;
-      pool.push({
-        kind: 'sess', id: 's:' + (s.id || ''), name: 'DSH', color: '#E8EAEE',
-        active: s.status === 'tool' || s.status === 'thinking',
-        state: s.status || 'idle', task: s.title || '',
-        tool: pend ? String(pend.name || '') : '', args: pend ? String(pend.args || '') : '',
-        at: s.lastTime || 0
-      });
-    });
-    pool.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
-    const focus = pool.filter(function (w) { return w.tool; })[0]
-      || pool.filter(function (w) { return w.active; })[0]
-      || pool[0] || null;
-
-    const busy = !!(focus && focus.active);
-    const toolName = focus ? focus.tool : '';
-    const status = focus ? focus.state : 'idle';
-    let phase = '观测';
-    if (toolName || status === 'tool') phase = '执行';
-    else if (status === 'thinking' || status === '思考中') phase = '推理';
-    else if (busy) phase = '执行';
-    else if (focus && focus.task) phase = '收束';
-
-    const actAg = pool.filter(function (w) { return w.active; });
-    const tot = st.totals || {};
-    return {
-      st: st, sess: (sessions[0] || null), sessions: sessions, focus: focus, pool: pool,
-      status: status, phase: phase, busy: busy,
-      tool: (focus && focus.tool) ? { name: focus.tool, args: focus.args } : null,
-      agents: agents, activeAgents: actAg, busyCount: actAg.length,
-      agentName: focus ? focus.name : 'LOCAL',
-      agentColor: focus ? focus.color : HF_CFG.accent,
-      title: (focus && focus.task) || '本机智能体待命',
-      model: (sessions[0] && sessions[0].model) || '',
-      toolName: toolName, toolArgs: focus ? focus.args : '',
-      turn: (sessions[0] && sessions[0].turn) || 0,
-      step: (sessions[0] && sessions[0].step) || 0,
-      steps: (sessions[0] && sessions[0].steps) || 0,
-      events: tot.events || 0, tools: tot.tools || 0, errors: tot.errors || 0,
-      rate: st.rate || 0, feed: st.feed || []
-    };
+  const TOOL_CATS = [
+    { id: 'read', label: '读取', color: '#7fd4ff', re: /^(read|grep|glob|docview)/i },
+    { id: 'write', label: '写入', color: '#b8a2ff', re: /^(edit|write|insert|replace|apply|save)/i },
+    { id: 'exec', label: '执行', color: '#ffc46b', re: /^(pwsh|bash|shell|job|load|workflow|subagent)/i },
+    { id: 'search', label: '检索', color: '#78e6c1', re: /(search|fetch|research|weather|video)/i },
+    { id: 'talk', label: '交互', color: '#ff9ecb', re: /(present|todo|ask|send|schedule|skill|goal|list_|create|update|get_|plugin)/i },
+    { id: 'other', label: '其他', color: '#8d939c', re: /[\s\S]*/ }
+  ];
+  function catOf(name) {
+    const n = String(name || '');
+    for (let i = 0; i < TOOL_CATS.length; i++) if (TOOL_CATS[i].re.test(n)) return TOOL_CATS[i];
+    return TOOL_CATS[TOOL_CATS.length - 1];
   }
   function ellip(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, Math.max(1, n - 1)) + '…' : s; }
   function rrect(x, px, py, pw, ph, r) {
@@ -1062,588 +1105,712 @@ function ingest(st) {
     x.lineTo(px, py + m); x.quadraticCurveTo(px, py, px + m, py);
     x.closePath();
   }
-  function hline(x, x1, y1, x2, y2, col, lw, dash) {
-    x.beginPath();
-    if (dash) x.setLineDash(dash);
-    x.moveTo(x1, y1); x.lineTo(x2, y2);
+  function hline(x, x1, y1, x2, y2, col, lw) {
+    x.beginPath(); x.moveTo(x1, y1); x.lineTo(x2, y2);
     x.strokeStyle = col; x.lineWidth = lw || 1; x.stroke();
-    if (dash) x.setLineDash([]);
   }
   function plate(x, px, py, pw, ph, accent, soft) {
-    blitGlow(x, accent, px + pw / 2, py + ph / 2, pw * 0.72, soft == null ? 0.14 : soft);
-    x.fillStyle = 'rgba(5,6,10,.92)'; rrect(x, px, py, pw, ph, 9); x.fill();
-    x.strokeStyle = hexA(accent, 0.32); x.lineWidth = 1; x.stroke();
+    /* ambient halo, then a cast shadow, then a graded glass body */
+    blitGlow(x, accent, px + pw / 2, py + ph / 2, pw * 0.78, soft == null ? 0.16 : soft);
+    blitGlow(x, '#000000', px + pw / 2, py + ph + ph * 0.28, pw * 0.62, 0.5);
+    const body = x.createLinearGradient(0, py, 0, py + ph);
+    body.addColorStop(0, 'rgba(16,20,28,.94)');
+    body.addColorStop(0.55, 'rgba(9,11,17,.95)');
+    body.addColorStop(1, 'rgba(4,5,9,.97)');
+    x.fillStyle = body; rrect(x, px, py, pw, ph, 10); x.fill();
+    const hl = x.createLinearGradient(px, py, px + pw, py);
+    hl.addColorStop(0, hexA(accent, 0));
+    hl.addColorStop(0.42, hexA(accent, 0.55));
+    hl.addColorStop(1, hexA(accent, 0));
+    x.fillStyle = hl; x.fillRect(px + 6, py + 0.4, pw - 12, 1);
+    x.strokeStyle = hexA(accent, 0.24); x.lineWidth = 1; rrect(x, px, py, pw, ph, 10); x.stroke();
     x.fillStyle = hexA(accent, 0.9); x.fillRect(px, py + 10, 2, ph - 20);
   }
   function head(x, w, kicker, title, sub) {
     x.textBaseline = 'top'; x.textAlign = 'left';
-    x.font = '600 9px ' + FONT; x.fillStyle = hexA(HF_CFG.accent, 0.7);
-    x.fillText(kicker, 30, 20);
-    x.font = '800 15px ' + FONT; x.fillStyle = '#f4f5f7';
-    x.fillText(title, 30, 37);
-    if (sub) { x.font = '500 9.5px ' + FONT; x.fillStyle = '#6b6f78'; x.fillText(sub, 30, 61); }
+    x.font = '600 8px ' + FONT; x.fillStyle = hexA(HF_CFG.accent, 0.62);
+    x.fillText(kicker, 31, 18);
+    x.font = '600 20px ' + F_DISPLAY; x.fillStyle = '#ffffff';
+    x.fillText(title, 30, 31);
+    const tw = x.measureText(title).width;
+    x.fillStyle = hexA(HF_CFG.accent, 0.5);
+    x.fillRect(30, 55, Math.min(w * 0.42, tw), 1);
+    if (sub) { x.font = '500 9.5px ' + FONT; x.fillStyle = '#636b77'; x.fillText(sub, 30, 60); }
     x.textAlign = 'right';
-    x.font = '500 9.5px ' + FONT; x.fillStyle = '#6b6f78';
-    x.fillText(new Date().toLocaleTimeString('zh-CN', { hour12: false }), w - 30, 20);
+    x.font = '600 15px ' + F_DISPLAY; x.fillStyle = 'rgba(226,232,242,.86)';
+    x.fillText(new Date().toLocaleTimeString('zh-CN', { hour12: false }), w - 30, 16);
+    x.font = '500 7.5px ' + FONT; x.fillStyle = 'rgba(150,158,170,.45)';
+    x.fillText('LOCAL TIME', w - 30, 34);
     x.textAlign = 'left';
   }
-  function nowPlate(x, cx, cy, pw, ph, now, accent) {
-    plate(x, cx - pw / 2, cy - ph / 2, pw, ph, accent);
+  function taskPlate(x, px0, py0, pw, ph, now, accent, big) {
+    plate(x, px0, py0, pw, ph, accent);
     x.textBaseline = 'top'; x.textAlign = 'left';
-    const px0 = cx - pw / 2, py0 = cy - ph / 2;
-    const on = now.busy;
-    x.beginPath(); x.arc(px0 + 15, py0 + 14, 3, 0, Math.PI * 2);
-    x.fillStyle = on ? accent : '#4a4e57'; x.fill();
-    if (on) blitGlow(x, accent, px0 + 15, py0 + 14, 14, 0.5);
+    x.beginPath(); x.arc(px0 + 15, py0 + 13, 3, 0, Math.PI * 2);
+    x.fillStyle = now.busy ? accent : '#4a4e57'; x.fill();
+    if (now.busy) blitGlow(x, accent, px0 + 15, py0 + 13, 14, 0.5);
     x.font = '600 8px ' + FONT; x.fillStyle = hexA(accent, 0.75);
-    x.fillText('当前任务', px0 + 25, py0 + 9);
+    x.fillText(now.recentLabel || '当前任务', px0 + 25, py0 + 8);
     x.textAlign = 'right';
     x.font = '700 8.5px ' + FONT; x.fillStyle = hexA(now.agentColor || accent, 0.85);
-    x.fillText(ellip(now.agentName || '', 12), px0 + pw - 12, py0 + 9);
+    x.fillText(ellip(now.agentName || '', 12), px0 + pw - 12, py0 + 8);
     x.textAlign = 'left';
     x.font = '800 13px ' + FONT; x.fillStyle = '#f4f5f7';
-    x.fillText(ellip(now.title, 24), px0 + 13, py0 + 24);
-    x.font = '800 18px ' + FONT; x.fillStyle = on ? accent : '#c9ced6';
-    x.fillText(ellip(now.toolName || (on ? (now.phase === '推理' ? '推理中' : '执行中') : '待命'), 18), px0 + 13, py0 + 42);
+    x.fillText(ellip(now.title, Math.floor((pw - 24) / 7.6)), px0 + 13, py0 + 23);
+    x.font = '800 ' + (big || 17) + 'px ' + FONT; x.fillStyle = now.busy ? accent : (now.recentColor || '#c9ced6');
+    x.fillText(ellip(now.toolName || (now.busy ? now.phase : '待命'), 18), px0 + 13, py0 + 41);
     x.font = '500 9px ' + FONT; x.fillStyle = '#7d838c';
-    x.fillText(ellip(now.toolArgs || now.model || ('T' + now.turn + ' · S' + now.step), Math.floor((pw - 30) / 5.2)), px0 + 13, py0 + 66);
+    x.fillText(ellip(now.toolArgs || ('T' + now.turn + ' · S' + now.step + ' · ' + now.tools + ' 工具'), Math.floor((pw - 30) / 5.2)), px0 + 13, py0 + 64);
   }
-  function agentList(x, rx, ry, rw, list, accent, maxRows, pitch) {
+  function agentRail(x, rx, ry, rw, workers, pitch) {
     x.textBaseline = 'top'; x.textAlign = 'left';
     x.font = '600 8px ' + FONT; x.fillStyle = 'rgba(150,160,180,.42)';
-    x.fillText('智能体 / AGENTS · ' + list.length, rx, ry);
-    let yy = ry + 18;
-    const p = pitch || 24;
-    list.slice(0, maxRows || 8).forEach(function (a) {
+    x.fillText('智能体 / WORKERS · ' + workers.length, rx, ry);
+    let yy = ry + 17;
+    workers.slice(0, 9).forEach(function (w) {
+      const live = w.load > 0.25;
       x.beginPath(); x.arc(rx + 4, yy + 5, 2.6, 0, Math.PI * 2);
-      x.fillStyle = hexA(a.color || '#8d939c', a.active ? 1 : 0.38); x.fill();
-      if (a.active) blitGlow(x, a.color || '#8d939c', rx + 4, yy + 5, 16, 0.4);
-      x.font = '600 9px ' + FONT; x.fillStyle = a.active ? '#d8dce3' : 'rgba(160,166,176,.6)';
-      x.fillText(ellip(a.name, 12), rx + 12, yy);
+      x.fillStyle = hexA(w.color, live ? 1 : 0.34); x.fill();
+      if (live) blitGlow(x, w.color, rx + 4, yy + 5, 15, 0.4);
+      x.font = '600 9px ' + FONT; x.fillStyle = live ? '#d8dce3' : 'rgba(160,166,176,.55)';
+      x.fillText(ellip(w.name, 12), rx + 12, yy);
       x.textAlign = 'right';
       x.font = '500 8px ' + FONT;
-      x.fillStyle = a.active ? hexA(a.color || accent, 0.85) : 'rgba(140,146,156,.4)';
-      x.fillText(ellip(a.state || '', 9), rx + rw, yy + 1);
+      x.fillStyle = live ? hexA(w.color, 0.85) : 'rgba(140,146,156,.38)';
+      x.fillText(ellip(w.calls.length ? (w.calls.length + ' 调用') : (w.state || ''), 11), rx + rw, yy + 1);
       x.textAlign = 'left';
-      yy += p;
+      yy += pitch;
     });
   }
-  function spark(x, rx, ry, rw, rh, samples, accent) {
-    const pts = (samples || []).slice(-70).map(function (p) { return p.v; });
-    x.fillStyle = 'rgba(150,160,180,.05)'; x.fillRect(rx, ry, rw, rh);
-    if (pts.length < 2) return;
-    const mx = Math.max(1, Math.max.apply(null, pts));
-    x.beginPath();
-    pts.forEach(function (v, i) {
-      const px = rx + rw * (i / (pts.length - 1));
-      const py = ry + rh - (v / mx) * (rh - 3) - 2;
-      if (i === 0) x.moveTo(px, py); else x.lineTo(px, py);
+
+  /* ---------- activity model: workers + their real tool calls ---------- */
+  function modeNow() {
+    const st = LAST_STATE || {};
+    const sessions = st.sessions || [];
+    const agents = (st.agents || []).filter(Boolean);
+    const feed = st.feed || [];
+    const nowMs = Date.now();
+
+    const workers = [];
+    sessions.forEach(function (s) {
+      const pend = s.currentTool || null;
+      const mine = feed.filter(function (f) { return !f.sid || f.sid === s.id; });
+      workers.push({
+        id: 's:' + (s.id || ''), name: 'DSH', kind: 'sess', color: '#E8EAEE',
+        state: s.status || 'idle', task: s.title || '',
+        active: s.status === 'tool' || s.status === 'thinking',
+        tool: pend ? String(pend.name || '') : '', args: pend ? String(pend.args || '') : '',
+        at: s.lastTime || 0, feed: mine,
+        calls: mine.slice(0, 10).map(function (f, i) {
+          return { name: f.name, ms: f.ms, ok: f.ok !== false, at: f.t || 0, age: Math.max(0, (nowMs - (f.t || 0)) / 1000), idx: i, cat: catOf(f.name) };
+        })
+      });
     });
-    x.strokeStyle = hexA(accent, 0.65); x.lineWidth = 1.2; x.stroke();
+    agents.forEach(function (a) {
+      const stt = String(a.state || '');
+      const dead = /未运行|未安装|无数据|离线/.test(stt);
+      /* the whole machine roster stays on screen: dormant agents are dim, not hidden */
+      workers.push({
+        id: 'a:' + a.id, name: a.name || 'AI', kind: 'ext', color: a.color || '#8d939c',
+        state: stt, task: a.title || a.detail || '', dormant: dead,
+        active: !dead && (!!a.active || /干活|执行|思考|生成|运行|使用中/.test(stt)),
+        tool: '', args: '', at: a.at || 0, feed: [], calls: []
+      });
+    });
+    workers.forEach(function (w) {
+      const age = w.at ? Math.max(0, (nowMs - w.at) / 1000) : 9999;
+      w.age = age;
+      w.load = w.dormant ? 0 : (w.active ? 1 : Math.max(0, Math.min(1, Math.exp(-age / 90))));
+      if (w.calls.length) w.load = Math.max(w.load, Math.max.apply(null, w.calls.map(function (c) { return Math.exp(-c.age / 120); })));
+    });
+    workers.sort(function (a, b) { return (b.load - a.load) || (b.at - a.at); });
+
+    const focus = workers.filter(function (w) { return w.active && (w.tool || w.calls.length); })[0]
+      || workers.filter(function (w) { return w.active; })[0]
+      || workers.filter(function (w) { return w.calls.length; })[0]
+      || workers[0] || null;
+
+    const allCalls = [];
+    workers.forEach(function (w) { w.calls.forEach(function (c) { c.worker = w; allCalls.push(c); }); });
+    allCalls.sort(function (a, b) { return b.at - a.at; });
+
+    const busy = !!(focus && focus.active);
+    const newest = allCalls[0] || null;
+    const liveTool = !!(focus && focus.tool);
+    /* idle is not "nothing to show": fall back to the newest real call */
+    const toolName = liveTool ? focus.tool : (newest ? newest.name : '');
+    const toolArgs = liveTool ? focus.args : (newest ? (newest.ms ? (newest.ms >= 1000 ? (newest.ms / 1000).toFixed(1) + 's' : Math.round(newest.ms) + 'ms') : '') : '');
+    const status = focus ? focus.state : 'idle';
+    let phase = '观测';
+    if (busy && toolName) phase = '执行';
+    else if (status === 'thinking' || status === '思考中') phase = '推理';
+    else if (busy) phase = '执行';
+    else if (allCalls.length) phase = '收束';
+    const tot = st.totals || {};
+    return {
+      st: st, workers: workers, focus: focus, calls: allCalls,
+      busy: busy, status: status, phase: phase, toolName: toolName,
+      toolArgs: toolArgs, liveTool: liveTool, newest: newest,
+      recentLabel: liveTool ? '当前任务' : '最近调用',
+      recentColor: liveTool ? null : (newest ? newest.cat.color : null),
+      agentName: focus ? focus.name : 'LOCAL',
+      agentColor: focus ? focus.color : HF_CFG.accent,
+      title: (focus && focus.task) || (allCalls[0] ? ('最近：' + allCalls[0].name) : '本机智能体待命'),
+      turn: (sessions[0] && sessions[0].turn) || 0,
+      step: (sessions[0] && sessions[0].step) || 0,
+      events: tot.events || 0, tools: tot.tools || 0, errors: tot.errors || 0,
+      rate: st.rate || 0, liveCount: workers.filter(function (w) { return w.load > 0.25; }).length
+    };
   }
 
   /* ============================================================
-     NEBULA 星云 — gas, nuclei and filaments
+     NEBULA 星云 — each worker is a cloud; every tool call is a
+     puff born at its core, drifting out and fading.
      ============================================================ */
-  const NEB_POS = new Map();
-  function drawCloud(x, w, h) {
+  function drawCloud(x, w, h, dpr) {
     const now = modeNow();
     const box = modeBox(w, h);
-    const cx = box.cx, cy = box.cy - box.h * 0.02;
-    x.fillStyle = '#04050a'; x.fillRect(0, 0, w, h);
-
-    const gas = ['#241a4e', '#0c2b3e', '#3a1430', '#0d2f38', '#1d1738', '#2c1a1f'];
-    const drift = HF_CFG.quiet ? 0 : M_T * 0.03;
-    for (let i = 0; i < gas.length; i++) {
-      const a = drift + i * 1.05;
-      blitGlow(x, gas[i], cx + Math.cos(a) * w * (0.17 + 0.05 * (i % 3)),
-        box.cy + Math.sin(a * 1.27) * box.h * 0.3,
-        Math.max(w, h) * (0.36 + 0.05 * (i % 2)), 0.9);
-    }
-
-    const list = now.agents.map(function (a) {
-      return { id: 'a:' + a.id, name: a.name || 'AI', color: a.color || '#8d939c', active: !!a.active, state: a.state || '' };
+    const bg = bgLayer('nebula', w, h, dpr, function (g) {
+      stageBg(g, w, h, box, '#5a45c8');
+      const gas = ['#241a4e', '#0c2b3e', '#3a1430', '#0d2f38', '#1d1738'];
+      gas.forEach(function (cl, i) {
+        blitGlow(g, cl, w * (0.2 + 0.15 * (i % 3)), box.cy + (i - 2) * box.h * 0.13, Math.max(w, h) * 0.34, 0.85);
+      });
     });
-    if (now.sess) list.unshift({ id: 's:' + now.sess.id, name: 'DSH', color: '#E8EAEE', active: now.busy, state: now.phase });
+    x.drawImage(bg, 0, 0, w, h);
 
-    list.forEach(function (n, i) {
-      let p = NEB_POS.get(n.id);
-      if (!p) {
-        const k = i + 0.5, N = Math.max(1, list.length);
-        const ph = Math.acos(Math.max(-1, Math.min(1, 1 - 2 * k / N)));
-        const ga = i * 2.399963;
-        p = { x: Math.cos(ga) * Math.sin(ph), y: Math.cos(ph), z: Math.sin(ga) * Math.sin(ph) };
-        NEB_POS.set(n.id, p);
-      }
-      n.p = p;
-    });
-    const live = {}; list.forEach(function (n) { live[n.id] = 1; });
-    [...NEB_POS.keys()].forEach(function (id) { if (!live[id]) NEB_POS.delete(id); });
-
-    const spin = HF_CFG.quiet ? 0 : M_T * 0.1;
-    const sc = Math.min(box.w * 0.30, box.h * 0.40);
-    const ca = Math.cos(spin), sa = Math.sin(spin), cb = Math.cos(spin * 0.6), sb = Math.sin(spin * 0.6);
-    const pts = list.map(function (n) {
-      const x1 = n.p.x * ca - n.p.z * sa, z1 = n.p.x * sa + n.p.z * ca;
-      const y1 = n.p.y * cb - z1 * sb, z2 = n.p.y * sb + z1 * cb;
-      const persp = 1 / (2.05 - z2 * 0.55);
-      return { n: n, px: cx + x1 * sc * persp * 1.55, py: cy + y1 * sc * persp * 1.55, p: persp, z: z2 };
+    const ws = now.workers.length ? now.workers : [];
+    const n = Math.max(1, ws.length);
+    const sc = Math.min(box.w * 0.345, box.h * 0.42);
+    const rxE = Math.min(box.w * 0.40, 640), ryE = Math.min(box.h * 0.40, 236);
+    const pos = ws.map(function (wk, i) {
+      const a = i * 2.399963 - Math.PI / 2;
+      const rr = 0.42 + 0.58 * Math.sqrt((i + 0.6) / n);
+      return { w: wk, x: box.cx + Math.cos(a) * rxE * rr, y: box.cy + Math.sin(a) * ryE * rr, a: a };
     });
 
-    /* filaments between neighbouring nuclei */
-    const LINK = 0.62;
-    for (let i = 0; i < pts.length; i++) {
-      for (let j = i + 1; j < pts.length; j++) {
-        const a = pts[i], b = pts[j];
-        const dd = Math.hypot(a.px - b.px, a.py - b.py);
-        if (dd > sc * LINK) continue;
-        const al = 0.1 * (1 - dd / (sc * LINK));
-        x.beginPath();
-        x.moveTo(a.px, a.py);
-        x.quadraticCurveTo((a.px + b.px) / 2 + (a.py - b.py) * 0.14, (a.py + b.py) / 2 + (b.px - a.px) * 0.14, b.px, b.py);
-        x.strokeStyle = hexA(a.n.active || b.n.active ? HF_CFG.accent : '#8d939c', gA(al));
-        x.lineWidth = 0.8; x.stroke();
-        if (!HF_CFG.quiet && (a.n.active || b.n.active)) {
-          const t = ((M_T * 0.22 + i * 0.17 + j * 0.11) % 1);
-          const it = 1 - t, mx = (a.px + b.px) / 2 + (a.py - b.py) * 0.14, my = (a.py + b.py) / 2 + (b.px - a.px) * 0.14;
-          const bx = it * it * a.px + 2 * it * t * mx + t * t * b.px;
-          const by = it * it * a.py + 2 * it * t * my + t * t * b.py;
-          x.beginPath(); x.arc(bx, by, 1.6, 0, Math.PI * 2);
-          x.fillStyle = hexA(HF_CFG.accent, gA(0.75)); x.fill();
+    /* filaments carry packets between clouds */
+    for (let i = 0; i < pos.length; i++) {
+      for (let j = i + 1; j < pos.length; j++) {
+        const A = pos[i], B = pos[j];
+        const dd = Math.hypot(A.x - B.x, A.y - B.y);
+        if (dd > sc * 1.05) continue;
+        const live = Math.min(A.w.load, B.w.load);
+        hline(x, A.x, A.y, B.x, B.y, 'rgba(150,165,200,' + gA(0.05 + 0.12 * live) + ')', 0.8);
+        if (live > 0.2 && !HF_CFG.quiet) {
+          const t = ((M_T * 0.3 + i * 0.17 + j * 0.11) % 1);
+          const px = A.x + (B.x - A.x) * t, py = A.y + (B.y - A.y) * t;
+          x.beginPath(); x.arc(px, py, 1.8, 0, Math.PI * 2);
+          x.fillStyle = hexA(HF_CFG.accent, gA(0.7 * live)); x.fill();
         }
       }
     }
 
-    /* nuclei, far to near */
-    const order = pts.slice().sort(function (a, b) { return a.z - b.z; });
-    order.forEach(function (p) {
-      const act = p.n.active;
-      const baseR = Math.max(3.4, (act ? 10 : 6) * p.p);
-      const breathe = HF_CFG.quiet ? 1 : 1 + 0.06 * Math.sin(M_T * 2.1 + p.px * 0.01);
-      blitGlow(x, p.n.color, p.px, p.py, baseR * (act ? 7 : 3.8), act ? 0.6 : 0.26);
-      const halo = dens(act ? 7 : 4, 2, 12);
-      for (let k = 0; k < halo; k++) {
-        const aa = k * 2.399963 + (HF_CFG.quiet ? 0 : M_T * 0.35);
-        const rr2 = baseR * (1.5 + 0.7 * Math.sin(M_T * 1.6 + k * 1.9));
-        const nx2 = p.px + Math.cos(aa) * rr2, ny2 = p.py + Math.sin(aa) * rr2;
-        hline(x, p.px, p.py, nx2, ny2, hexA(p.n.color, gA(act ? 0.2 : 0.07)), 0.6);
-        x.beginPath(); x.arc(nx2, ny2, Math.max(0.7, 1.4 * p.p), 0, Math.PI * 2);
-        x.fillStyle = hexA(p.n.color, gA(act ? 0.5 : 0.18)); x.fill();
+    /* clouds + puffs */
+    pos.forEach(function (p) {
+      const wk = p.w;
+      const load = wk.load;
+      const R = 46 + 54 * load;
+      blitGlow(x, wk.color, p.x, p.y, R * 1.5, 0.22 + 0.3 * load);
+      if (wk.active && !HF_CFG.quiet) {
+        const br = 1 + 0.05 * Math.sin(M_T * 2.2 + p.a);
+        blitGlow(x, wk.color, p.x, p.y, R * 1.9 * br, 0.16);
       }
-      x.beginPath(); x.arc(p.px, p.py, baseR * breathe, 0, Math.PI * 2);
-      x.fillStyle = hexA(p.n.color, act ? 0.95 : 0.4); x.fill();
-      x.beginPath(); x.arc(p.px, p.py, baseR * breathe * 0.42, 0, Math.PI * 2);
-      x.fillStyle = act ? '#ffffff' : hexA(p.n.color, 0.5); x.fill();
+      x.beginPath(); x.arc(p.x, p.y, 6 + 5 * load, 0, Math.PI * 2);
+      x.fillStyle = hexA(wk.color, 0.55 + 0.4 * load); x.fill();
+      x.beginPath(); x.arc(p.x, p.y, 2.6, 0, Math.PI * 2);
+      x.fillStyle = '#fff'; x.globalAlpha = 0.8; x.fill(); x.globalAlpha = 1;
+
+      /* puffs = this worker's real calls, spiralling out as they age */
+      wk.calls.forEach(function (c, ci) {
+        const life = Math.min(1, c.age / 180);
+        const ang = c.idx * 1.7 + p.a + (HF_CFG.quiet ? 0 : M_T * 0.12);
+        const rad = R * (0.5 + 1.25 * life) + ci * 3;
+        const px = p.x + Math.cos(ang) * rad, py = p.y + Math.sin(ang) * rad * 0.82;
+        const prad = Math.max(4, (13 - 8 * life) * (c.ok ? 1 : 0.8));
+        const pal = (1 - life * 0.85) * (c.idx === 0 ? 1 : 0.75);
+        blitGlow(x, c.cat.color, px, py, prad * 3.2, 0.4 * pal);
+        x.beginPath(); x.arc(px, py, prad * 0.62, 0, Math.PI * 2);
+        x.fillStyle = hexA(c.cat.color, 0.75 * pal); x.fill();
+        if (c.idx === 0 && HF_CFG.labels) {
+          x.textBaseline = 'top'; x.textAlign = 'left';
+          x.font = '700 8.5px ' + FONT; x.fillStyle = hexA(c.cat.color, 0.9);
+          x.fillText(ellip(c.name, 13), px + prad + 5, py - 8);
+          if (c.ms) {
+            x.font = '500 7.5px ' + FONT; x.fillStyle = 'rgba(160,168,180,.65)';
+            x.fillText(c.ms >= 1000 ? (c.ms / 1000).toFixed(1) + 's' : Math.round(c.ms) + 'ms', px + prad + 5, py + 3);
+          }
+        }
+      });
+
       if (HF_CFG.labels) {
-        x.textBaseline = 'top';
-        x.font = '700 9.5px ' + FONT; x.fillStyle = hexA(p.n.color, act ? 0.95 : 0.5);
-        x.fillText(ellip(p.n.name, 13), p.px + baseR + 7, p.py - 8);
-        x.font = '500 8px ' + FONT; x.fillStyle = hexA(p.n.color, act ? 0.55 : 0.26);
-        x.fillText(ellip(p.n.state, 15), p.px + baseR + 7, p.py + 4);
+        x.textBaseline = 'top'; x.textAlign = 'left';
+        x.font = '700 9.5px ' + FONT; x.fillStyle = hexA(wk.color, load > 0.25 ? 0.95 : 0.5);
+        x.fillText(ellip(wk.name, 12), p.x - 10, p.y - R * 0.72 - 14);
       }
     });
 
     const pw = Math.min(360, w * 0.30), ph = 92;
-    nowPlate(x, cx, cy, pw, ph, now, HF_CFG.accent);
+    taskPlate(x, box.cx - pw / 2, box.y + 6, pw, ph, now, HF_CFG.accent);
 
-    /* side info: agents left, live rate right */
-    const railW = Math.min(190, w * 0.135);
-    agentList(x, 30, box.y + 4, railW, list.map(function (n) { return { name: n.name, color: n.color, active: n.active, state: n.state }; }), HF_CFG.accent, 9, Math.max(20, Math.min(30, (box.h - 90) / 9)));
-    const rx0 = w - railW - 30;
-    x.textBaseline = 'top'; x.textAlign = 'left';
-    x.font = '600 8px ' + FONT; x.fillStyle = 'rgba(150,160,180,.42)';
-    x.fillText('事件速率 / RATE', rx0, box.y + 4);
-    x.font = '800 17px ' + FONT; x.fillStyle = '#f4f5f7';
-    x.fillText(String(now.rate || 0), rx0, box.y + 18);
-    x.font = '500 8.5px ' + FONT; x.fillStyle = '#6b6f78';
-    x.fillText('evt / min', rx0 + 24, box.y + 27);
-    spark(x, rx0, box.y + 44, railW, 40, H.samples, HF_CFG.accent);
-    x.font = '500 8.5px ' + FONT; x.fillStyle = '#6b6f78';
-    x.fillText('工具 ' + now.tools + ' · 事件 ' + now.events + ' · 错误 ' + now.errors, rx0, box.y + 92);
-
-    head(x, w, 'N E B U L A', '星云 · ' + list.length + ' 核', now.busyCount + ' 活动 · ' + ellip(now.title, 28));
-  }
-
-  /* ============================================================
-     ORBIT 星轨 — bodies on orbits
-     ============================================================ */
-  function drawOrbital(x, w, h) {
-    const now = modeNow();
-    const box = modeBox(w, h);
-    const cx = box.w * 0.37, cy = box.y + box.h * 0.47;
-    const R = Math.min(box.w * 0.20, box.h * 0.28);
-
-    x.fillStyle = '#04050a'; x.fillRect(0, 0, w, h);
-    const vg = x.createRadialGradient(cx, cy, R * 0.1, cx, cy, R * 2.6);
-    vg.addColorStop(0, hexA(HF_CFG.accent, gA(0.07)));
-    vg.addColorStop(0.5, 'rgba(8,10,16,.4)');
-    vg.addColorStop(1, 'rgba(0,0,0,0)');
-    x.fillStyle = vg; x.fillRect(0, 0, w, h);
-
-    for (let i = 0; i < dens(30, 12, 60); i++) {
-      const a = i / 30 * Math.PI * 2 + (HF_CFG.quiet ? 0 : M_T * 0.008);
-      const r2 = R * (1.12 + 0.42 * ((i % 5) / 5));
-      x.beginPath(); x.arc(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2 * 0.82, (i % 7 === 0) ? 1.4 : 0.8, 0, Math.PI * 2);
-      x.fillStyle = 'rgba(190,200,220,' + gA((i % 7 === 0) ? 0.34 : 0.12) + ')'; x.fill();
-    }
-
-    const rings = 3;
-    for (let i = 1; i <= rings; i++) {
-      x.beginPath(); x.ellipse(cx, cy, R * (0.5 + i * 0.24), R * (0.5 + i * 0.24) * 0.82, 0, 0, Math.PI * 2);
-      x.strokeStyle = hexA(HF_CFG.accent, gA(0.07)); x.lineWidth = 1; x.stroke();
-    }
-
-    blitGlow(x, HF_CFG.accent, cx, cy, R * 0.9, 0.3);
-    x.beginPath(); x.arc(cx, cy, R * 0.2, 0, Math.PI * 2);
-    x.fillStyle = 'rgba(6,8,13,.92)'; x.fill();
-    x.strokeStyle = hexA(HF_CFG.accent, 0.3); x.lineWidth = 1; x.stroke();
-    x.beginPath(); x.arc(cx, cy, R * 0.1, 0, Math.PI * 2);
-    x.fillStyle = hexA(HF_CFG.accent, 0.85); x.fill();
-    if (now.busy && !HF_CFG.quiet) {
-      const spin = (M_T * 1.4) % (Math.PI * 2);
-      x.beginPath(); x.arc(cx, cy, R * 0.2 + 5, spin, spin + 1.1);
-      x.strokeStyle = hexA(HF_CFG.accent, 0.8); x.lineWidth = 2; x.stroke();
-    }
-    x.textAlign = 'center'; x.textBaseline = 'middle';
-    x.font = '700 9px ' + FONT; x.fillStyle = hexA(HF_CFG.accent, 0.8);
-    x.fillText(now.phase, cx, cy - R * 0.33);
-    x.font = '500 8px ' + FONT; x.fillStyle = '#6b6f78';
-    x.fillText('T' + now.turn + ' · S' + now.step, cx, cy - R * 0.33 + 12);
-    x.textAlign = 'left';
-
-    const list = now.agents.slice(0, 8);
-    list.forEach(function (a, i) {
-      const ring = 0.5 + (i % rings) * 0.24;
-      const rx2 = R * ring * 1.35, ry2 = rx2 * 0.82;
-      const sp = (0.14 + (i % 4) * 0.045) * (i % 2 ? -1 : 1) * (HF_CFG.quiet ? 0 : 1);
-      const ang = M_T * sp + i * 1.31;
-      const px = cx + Math.cos(ang) * rx2, py = cy + Math.sin(ang) * ry2;
-      if (!HF_CFG.quiet) {
-        for (let k = 1; k <= dens(14, 5, 20); k++) {
-          const aa = ang - k * 0.05 * (sp >= 0 ? 1 : -1);
-          x.beginPath(); x.arc(cx + Math.cos(aa) * rx2, cy + Math.sin(aa) * ry2, Math.max(0.5, 3.2 - k * 0.19), 0, Math.PI * 2);
-          x.fillStyle = hexA(a.color || '#8d939c', gA((a.active ? 0.4 : 0.09) * (1 - k / 15))); x.fill();
-        }
-      }
-      if (a.active) blitGlow(x, a.color || '#8d939c', px, py, 26, 0.55);
-      x.beginPath(); x.arc(px, py, a.active ? 4.6 : 2.6, 0, Math.PI * 2);
-      x.fillStyle = hexA(a.color || '#8d939c', a.active ? 1 : 0.45); x.fill();
-      if (a.active) {
-        x.beginPath(); x.arc(px, py, 9 + (HF_CFG.quiet ? 0 : Math.sin(M_T * 3) * 2), 0, Math.PI * 2);
-        x.strokeStyle = hexA(a.color || '#8d939c', 0.35); x.lineWidth = 1; x.stroke();
-      }
-      if (HF_CFG.labels) {
-        x.textBaseline = 'top';
-        x.font = '700 8.5px ' + FONT; x.fillStyle = hexA(a.color || '#8d939c', a.active ? 0.92 : 0.45);
-        x.fillText(ellip(a.name, 11), px + 7, py - 10);
-      }
-    });
-
-    if (now.toolName) {
-      const lw = Math.min(400, w * 0.36), lh = 50;
-      const lx = Math.max(24, Math.min(w - lw - 24, cx - lw / 2));
-      const ly = box.bot - lh - 16;
-      hline(x, cx, cy + R * 0.2, cx, ly - 4, hexA(HF_CFG.accent, 0.3), 1, [3, 5]);
-      plate(x, lx, ly, lw, lh, HF_CFG.accent, 0.12);
-      x.textBaseline = 'top';
-      x.font = '600 8px ' + FONT; x.fillStyle = hexA(HF_CFG.accent, 0.72);
-      x.fillText('正在执行', lx + 12, ly + 8);
-      x.font = '800 14px ' + FONT; x.fillStyle = '#f4f5f7';
-      x.fillText(ellip(now.toolName, 20), lx + 12, ly + 21);
-      x.textAlign = 'right';
-      x.font = '500 9px ' + FONT; x.fillStyle = '#7d838c';
-      x.fillText(ellip(now.toolArgs, Math.floor((lw - 170) / 5.2)), lx + lw - 12, ly + 24);
-      x.textAlign = 'left';
-    }
-
-    const railW = Math.min(300, w * 0.24), rx0 = w - railW - 30;
-    agentList(x, rx0, box.y + 4, railW, now.agents, HF_CFG.accent, 8, Math.max(24, Math.min(34, (box.h - 110) / 8)));
-    x.font = '600 8px ' + FONT; x.fillStyle = 'rgba(150,160,180,.42)';
-    x.fillText('最近调用 / RECENT', rx0, box.bot - 96);
-    let ryy = box.bot - 78;
-    now.feed.slice(0, 4).forEach(function (f) {
-      x.font = '600 9px ' + FONT; x.fillStyle = 'rgba(200,205,214,.72)';
-      x.fillText(ellip(f.name, 16), rx0, ryy);
-      x.textAlign = 'right'; x.font = '500 8px ' + FONT; x.fillStyle = 'rgba(140,146,156,.5)';
-      x.fillText(f.ms ? Math.round(f.ms) + 'ms' : '', rx0 + railW, ryy + 1);
-      x.textAlign = 'left';
-      ryy += 17;
-    });
-
-    head(x, w, 'O R B I T', '星轨 · ' + now.phase, ellip(now.title, 30) + '  ·  ' + list.length + ' 天体');
-  }
-
-  /* ============================================================
-     SYNAPSE 神经 — tissue that fires where work happens
-     ============================================================ */
-  const SYN_NODES = [];
-  function synNodes(w, h, box) {
-    const want = dens(104, 36, 170);
-    if (SYN_NODES.length === want) return SYN_NODES;
-    SYN_NODES.length = 0;
-    const cols = Math.ceil(Math.sqrt(want * (w / Math.max(1, h))));
-    const rows = Math.ceil(want / cols);
-    for (let j = 0; j < rows; j++) {
-      for (let i = 0; i < cols; i++) {
-        if (SYN_NODES.length >= want) break;
-        SYN_NODES.push({
-          u: (i + 0.5) / cols + (Math.random() - 0.5) * 0.03,
-          v: (j + 0.5) / rows + (Math.random() - 0.5) * 0.05,
-          ph: Math.random() * 6.283
-        });
-      }
-    }
-    return SYN_NODES;
-  }
-  function drawGrid(x, w, h) {
-    const now = modeNow();
-    const box = modeBox(w, h);
-    x.fillStyle = '#05060a'; x.fillRect(0, 0, w, h);
-    blitGlow(x, '#141a2e', box.cx, box.cy, Math.max(w, h) * 0.42, 0.55);
-    blitGlow(x, HF_CFG.accent, box.cx, box.cy + box.h * 0.18, Math.max(w, h) * 0.3, 0.1);
-
-    const mx0 = 30, my0 = box.y + 6, mw = w - 60, mh = box.h - 96;
-    const nodes = synNodes(mw, mh, box);
-    const P = nodes.map(function (n) {
-      const wob = HF_CFG.quiet ? 0 : Math.sin(M_T * 0.5 + n.ph) * 4;
-      return { x: mx0 + n.u * mw + wob, y: my0 + n.v * mh + Math.cos(M_T * 0.42 + n.ph) * 3, ph: n.ph };
-    });
-
-    /* fibres */
-    const linkR = Math.max(52, mw * 0.062);
-    for (let i = 0; i < P.length; i++) {
-      for (let j = i + 1; j < P.length; j++) {
-        const dd = Math.hypot(P[i].x - P[j].x, P[i].y - P[j].y);
-        if (dd > linkR) continue;
-        const al = 0.14 * (1 - dd / linkR);
-        hline(x, P[i].x, P[i].y, P[j].x, P[j].y, 'rgba(150,165,200,' + gA(al) + ')', 0.7);
-      }
-    }
-
-    /* pulses: driven by real event rate */
-    const rate = Math.max(0, now.rate || 0);
-    const nPulse = HF_CFG.quiet ? 0 : dens(Math.min(18, 3 + rate * 2), 0, 26);
-    for (let k = 0; k < nPulse; k++) {
-      const i = (k * 7 + Math.floor(M_T * 0.6)) % P.length;
-      const j = (i + 3 + (k % 5)) % P.length;
-      const t = ((M_T * 0.5 + k * 0.13) % 1);
-      const px = P[i].x + (P[j].x - P[i].x) * t, py = P[i].y + (P[j].y - P[i].y) * t;
-      x.beginPath(); x.arc(px, py, 1.7, 0, Math.PI * 2);
-      x.fillStyle = hexA(HF_CFG.accent, gA(0.75)); x.fill();
-      blitGlow(x, HF_CFG.accent, px, py, 10, 0.3);
-    }
-
-    /* nuclei: activity raises the local firing */
-    P.forEach(function (p, i) {
-      const fire = 0.5 + 0.5 * Math.sin(M_T * (now.busy ? 2.6 : 1.1) + p.ph);
-      const sz = 1.5 + (now.busy ? 1.1 : 0.5) * fire;
-      x.beginPath(); x.arc(p.x, p.y, sz, 0, Math.PI * 2);
-      x.fillStyle = hexA(HF_CFG.accent, gA(0.18 + 0.4 * fire)); x.fill();
-    });
-
-    /* the working nucleus = current task anchor */
-    const wax = mx0 + mw * 0.5, way = my0 + mh * 0.46;
-    const pulse = HF_CFG.quiet ? 0.7 : 0.55 + 0.45 * Math.sin(M_T * 3.1);
-    blitGlow(x, HF_CFG.accent, wax, way, 70 + pulse * 26, 0.4);
-    x.beginPath(); x.arc(wax, way, 5 + pulse * 2, 0, Math.PI * 2);
-    x.fillStyle = '#ffffff'; x.fill();
-    x.beginPath(); x.arc(wax, way, 16 + pulse * 10, 0, Math.PI * 2);
-    x.strokeStyle = hexA(HF_CFG.accent, 0.5 - 0.2 * pulse); x.lineWidth = 1.2; x.stroke();
-
-    const pw = Math.min(340, w * 0.28), ph = 84;
-    const px0 = Math.min(w - pw - 30, Math.max(30, wax + 46));
-    const py0 = Math.max(box.y + 6, Math.min(way - ph / 2, box.bot - ph - 60));
-    hline(x, wax + 8, way, px0, py0 + ph / 2, hexA(HF_CFG.accent, 0.4), 1);
-    plate(x, px0, py0, pw, ph, HF_CFG.accent, 0.12);
-    x.textBaseline = 'top';
-    x.font = '600 8px ' + FONT; x.fillStyle = hexA(HF_CFG.accent, 0.75);
-    x.fillText('当前任务', px0 + 12, py0 + 9);
-    x.font = '800 13px ' + FONT; x.fillStyle = '#f4f5f7';
-    x.fillText(ellip(now.title, 22), px0 + 12, py0 + 22);
-    x.font = '800 16px ' + FONT; x.fillStyle = now.busy ? HF_CFG.accent : '#c9ced6';
-    x.fillText(ellip(now.toolName || (now.busy ? now.phase : '待命'), 18), px0 + 12, py0 + 40);
-    x.font = '500 9px ' + FONT; x.fillStyle = '#7d838c';
-    x.fillText(ellip(now.toolArgs || ('T' + now.turn + ' · S' + now.step + ' · ' + now.tools + ' 工具'), Math.floor((pw - 30) / 5.2)), px0 + 12, py0 + 62);
-
-    /* bottom strip: agents */
-    const sy = box.bot - 18;
-    agentList(x, 30, sy - 44, Math.min(300, w * 0.24), now.agents, HF_CFG.accent, 2, 18);
+    const railW = Math.min(196, w * 0.14);
+    agentRail(x, 30, box.y + 4, railW, now.workers, Math.max(20, Math.min(30, (box.h - 70) / Math.max(1, now.workers.length))));
     x.textAlign = 'right';
     x.font = '500 9px ' + FONT; x.fillStyle = '#6b6f78';
-    x.fillText('速率 ' + (now.rate || 0) + ' evt/min · 事件 ' + now.events + ' · 节点 ' + P.length, w - 30, sy - 12);
+    x.fillText('调用 ' + now.calls.length + ' · 工具 ' + now.tools + ' · 事件 ' + now.events, w - 30, box.bot - 14);
     x.textAlign = 'left';
-
-    head(x, w, 'S Y N A P S E', '神经 · ' + now.phase, now.busyCount + ' 活动 · ' + now.events + ' 事件');
+    head(x, w, 'N E B U L A', '星云 · ' + now.workers.length + ' 云', now.liveCount + ' 活跃 · ' + ellip(now.title, 26));
   }
 
   /* ============================================================
-     CASCADE 瀑布 — falling curtains, splash per call
+     ORBIT 星轨 — the system is large: focus is the star, other
+     workers are planets, and every tool call is a moon / belt rock.
      ============================================================ */
-  const CAS_DROPS = [];
-  function drawDashboard(x, w, h) {
+  function drawOrbital(x, w, h, dpr) {
     const now = modeNow();
     const box = modeBox(w, h);
-    x.fillStyle = '#04060b'; x.fillRect(0, 0, w, h);
+    const cx = w * 0.4, cy = box.y + box.h * 0.52;
+    const R = Math.min(w * 0.335, box.h * 0.72);
 
-    const list = now.agents.slice(0, 7);
-    if (now.sess) list.unshift({ id: 'dsh', name: 'DSH', color: '#E8EAEE', active: now.busy, state: now.phase });
-    const cols = Math.max(1, list.length);
-    const top = box.y + 40, bot = box.bot - 34;
-    const spanW = Math.min(w - 120, cols * 132);
+    const bg = bgLayer('orbit', w, h, dpr, function (g) {
+      stageBg(g, w, h, box, '#8a6a2f');
+      const vg = g.createRadialGradient(cx, cy, R * 0.05, cx, cy, R * 2.4);
+      vg.addColorStop(0, hexA(HF_CFG.accent, gA(0.09)));
+      vg.addColorStop(0.45, 'rgba(8,10,16,.45)');
+      vg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = vg; g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 90; i++) {
+        const a = i * 2.399, rr = R * (0.9 + (i % 9) * 0.16);
+        g.beginPath(); g.arc(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr * 0.9, i % 9 === 0 ? 1.5 : 0.8, 0, Math.PI * 2);
+        g.fillStyle = 'rgba(190,200,220,' + gA(i % 9 === 0 ? 0.3 : 0.1) + ')'; g.fill();
+      }
+    });
+    x.drawImage(bg, 0, 0, w, h);
+
+    /* orbital paths */
+    const orbits = 4;
+    for (let i = 1; i <= orbits; i++) {
+      x.beginPath(); x.ellipse(cx, cy, R * (0.26 + i * 0.19), R * (0.26 + i * 0.19) * 0.86, 0, 0, Math.PI * 2);
+      x.strokeStyle = hexA(HF_CFG.accent, gA(0.06)); x.lineWidth = 1; x.stroke();
+    }
+
+    /* the star = focused worker */
+    const load = now.focus ? now.focus.load : 0;
+    blitGlow(x, now.agentColor || HF_CFG.accent, cx, cy, R * 0.34 * (1 + 0.05 * Math.sin(M_T * 2)), 0.55 + 0.2 * load);
+    x.beginPath(); x.arc(cx, cy, R * 0.075 + 6 * load, 0, Math.PI * 2);
+    x.fillStyle = '#f7f9fc'; x.fill();
+    x.beginPath(); x.arc(cx, cy, R * 0.13 + 10 * load, 0, Math.PI * 2);
+    x.strokeStyle = hexA(now.agentColor || HF_CFG.accent, 0.5); x.lineWidth = 1.4; x.stroke();
+    if (now.busy && !HF_CFG.quiet) {
+      const sp = (M_T * 1.5) % 6.283;
+      x.beginPath(); x.arc(cx, cy, R * 0.19, sp, sp + 1.0);
+      x.strokeStyle = hexA(HF_CFG.accent, 0.85); x.lineWidth = 2.4; x.stroke();
+    }
+
+    /* planets = other workers */
+    const others = now.workers.filter(function (wk) { return !now.focus || wk.id !== now.focus.id; }).slice(0, 6);
+    others.forEach(function (wk, i) {
+      const ring = 0.45 + (i % orbits) * 0.19;
+      const rx = R * ring, ry = rx * 0.86;
+      const sp = (HF_CFG.quiet ? 0 : (0.16 + (i % 3) * 0.05) * (i % 2 ? -1 : 1));
+      const ang = M_T * sp + i * 1.9;
+      const px = cx + Math.cos(ang) * rx, py = cy + Math.sin(ang) * ry;
+      const pr = 4 + 6 * wk.load;
+      if (!HF_CFG.quiet) {
+        for (let k = 1; k <= dens(12); k++) {
+          const aa = ang - k * 0.045 * (sp >= 0 ? 1 : -1);
+          x.beginPath(); x.arc(cx + Math.cos(aa) * rx, cy + Math.sin(aa) * ry, Math.max(0.5, pr * 0.5 - k * 0.16), 0, Math.PI * 2);
+          x.fillStyle = hexA(wk.color, gA((0.06 + 0.3 * wk.load) * (1 - k / 14))); x.fill();
+        }
+      }
+      if (wk.load > 0.25) blitGlow(x, wk.color, px, py, pr * 5, 0.45);
+      x.beginPath(); x.arc(px, py, pr, 0, Math.PI * 2);
+      x.fillStyle = hexA(wk.color, 0.85); x.fill();
+      if (HF_CFG.labels) {
+        x.textBaseline = 'top'; x.font = '700 8.5px ' + FONT;
+        x.fillStyle = hexA(wk.color, wk.load > 0.25 ? 0.9 : 0.45);
+        x.fillText(ellip(wk.name, 10), px + pr + 4, py - 8);
+      }
+      /* moons = this worker's calls */
+      wk.calls.slice(0, 5).forEach(function (c, ci) {
+        const mrx = pr * 3.2 + ci * 7, mry = mrx * 0.72;
+        const ma = ang * 1.7 + ci * 2.1 + (HF_CFG.quiet ? 0 : M_T * 0.5);
+        const mx = px + Math.cos(ma) * mrx, my = py + Math.sin(ma) * mry;
+        x.beginPath(); x.arc(mx, my, 1.8 + (c.idx === 0 ? 0.9 : 0), 0, Math.PI * 2);
+        x.fillStyle = hexA(c.cat.color, 0.85); x.fill();
+        if (c.idx === 0 && HF_CFG.labels) {
+          x.font = '600 7.5px ' + FONT; x.fillStyle = hexA(c.cat.color, 0.75);
+          x.fillText(ellip(c.name, 10), mx + 4, my - 3);
+        }
+      });
+    });
+
+    /* belt = recent calls of the focus */
+    if (now.focus && now.focus.calls.length) {
+      now.focus.calls.slice(0, 9).forEach(function (c, i) {
+        const ba = i * 0.62 + (HF_CFG.quiet ? 0 : M_T * 0.07);
+        const brx = R * 1.02, bry = brx * 0.86;
+        const bx = cx + Math.cos(ba) * brx, by = cy + Math.sin(ba) * bry;
+        x.beginPath(); x.arc(bx, by, c.idx === 0 ? 3 : 1.9, 0, Math.PI * 2);
+        x.fillStyle = hexA(c.cat.color, c.idx === 0 ? 0.95 : 0.6); x.fill();
+        if (c.idx === 0) blitGlow(x, c.cat.color, bx, by, 16, 0.5);
+      });
+    }
+
+    const pw = Math.min(400, w * 0.30), ph = 96;
+    taskPlate(x, Math.max(24, Math.min(w - pw - 24, cx - pw / 2)), box.bot - ph - 12, pw, ph, now, HF_CFG.accent, 18);
+
+    const railW = Math.min(310, w * 0.24), rx0 = w - railW - 30;
+    agentRail(x, rx0, box.y + 4, railW, now.workers, Math.max(22, Math.min(30, (box.h - 130) / Math.max(1, now.workers.length))));
+    x.font = '600 8px ' + FONT; x.fillStyle = 'rgba(150,160,180,.42)';
+    x.fillText('调用序列 / CALLS', rx0, box.bot - 104);
+    let yy = box.bot - 86;
+    now.calls.slice(0, 4).forEach(function (c) {
+      x.beginPath(); x.arc(rx0 + 3, yy + 5, 2.2, 0, Math.PI * 2);
+      x.fillStyle = hexA(c.cat.color, 0.9); x.fill();
+      x.font = '600 9px ' + FONT; x.fillStyle = 'rgba(200,205,214,.75)';
+      x.fillText(ellip(c.name, 15), rx0 + 11, yy);
+      x.textAlign = 'right'; x.font = '500 8px ' + FONT; x.fillStyle = 'rgba(140,146,156,.55)';
+      x.fillText(c.ms ? (c.ms >= 1000 ? (c.ms / 1000).toFixed(1) + 's' : Math.round(c.ms) + 'ms') : '', rx0 + railW, yy + 1);
+      x.textAlign = 'left';
+      yy += 17;
+    });
+
+    head(x, w, 'O R B I T', '星轨 · ' + now.phase, now.workers.length + ' 天体 · ' + now.calls.length + ' 调用 · ' + ellip(now.title, 22));
+  }
+
+  /* ============================================================
+     SYNAPSE 神经 — action potentials travel along myelinated
+     fibres; each firing carries a real tool call.
+     ============================================================ */
+  const SYN = { nodes: [], fibers: [], key: '' };
+  function synBuild(w, h, box) {
+    const key = Math.round(box.w) + 'x' + Math.round(box.h) + ':' + (HF_CFG.density || 1);
+    if (SYN.key === key) return;
+    SYN.key = key;
+    const n = dens(46) + 8;
+    SYN.nodes = [];
+    for (let i = 0; i < n; i++) {
+      const a = i * 2.399963;
+      const rr = 0.18 + 0.78 * Math.sqrt((i + 0.5) / n);
+      SYN.nodes.push({
+        x: box.cx + Math.cos(a) * rr * box.w * 0.46,
+        y: box.cy + Math.sin(a) * rr * box.h * 0.44,
+        ph: (i * 1.37) % 6.283
+      });
+    }
+    SYN.fibers = [];
+    for (let i = 0; i < SYN.nodes.length; i++) {
+      let best = [], worst = null;
+      for (let j = 0; j < SYN.nodes.length; j++) {
+        if (i === j) continue;
+        const dd = Math.hypot(SYN.nodes[i].x - SYN.nodes[j].x, SYN.nodes[i].y - SYN.nodes[j].y);
+        best.push({ j: j, d: dd });
+      }
+      best.sort(function (a, b) { return a.d - b.d; });
+      best.slice(0, 2).forEach(function (b) { if (i < b.j) SYN.fibers.push({ a: i, b: b.j }); });
+    }
+  }
+  function drawGrid(x, w, h, dpr) {
+    const now = modeNow();
+    const box = modeBox(w, h);
+    synBuild(w, h, box);
+    const nodes = SYN.nodes, fibers = SYN.fibers;
+
+    const bg = bgLayer('synapse', w, h, dpr, function (g) {
+      stageBg(g, w, h, box, '#2f6cff');
+      blitGlow(g, '#131f3d', box.cx, box.cy, Math.max(w, h) * 0.42, 0.8);
+      blitGlow(g, HF_CFG.accent, box.cx, box.cy, Math.max(w, h) * 0.26, 0.07);
+    });
+    x.drawImage(bg, 0, 0, w, h);
+
+    const live = now.focus ? now.focus.load : 0;
+    const pace = 0.16 + 0.5 * Math.max(live, Math.min(1, (now.rate || 0) / 12));
+
+    /* fibres: axon + myelin sheaths + terminal boutons */
+    fibers.forEach(function (f) {
+      const A = nodes[f.a], B = nodes[f.b];
+      hline(x, A.x, A.y, B.x, B.y, 'rgba(150,168,205,' + gA(0.09) + ')', 1.1);
+      const segs = dens(4);
+      for (let s = 0; s < segs; s++) {
+        const t0 = (s + 0.15) / segs, t1 = (s + 0.85) / segs;
+        const x1 = A.x + (B.x - A.x) * t0, y1 = A.y + (B.y - A.y) * t0;
+        const x2 = A.x + (B.x - A.x) * t1, y2 = A.y + (B.y - A.y) * t1;
+        hline(x, x1, y1, x2, y2, 'rgba(170,190,225,' + gA(0.16) + ')', 2.6);
+      }
+    });
+
+    /* conduction: depolarisation wave + refractory tail */
+    const nPot = HF_CFG.quiet ? 0 : dens(6) + Math.round(6 * Math.max(live, Math.min(1, (now.rate || 0) / 10)));
+    for (let k = 0; k < nPot; k++) {
+      const fi = (k * 7 + Math.floor(M_T * 0.4)) % fibers.length;
+      const f = fibers[fi]; if (!f) continue;
+      const A = nodes[f.a], B = nodes[f.b];
+      const t = ((M_T * pace + k * 0.137) % 1);
+      const px = A.x + (B.x - A.x) * t, py = A.y + (B.y - A.y) * t;
+      const dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy) || 1;
+      const ux = dx / L, uy = dy / L;
+      /* refractory tail behind the spike */
+      for (let s = 1; s <= 6; s++) {
+        const tt = t - s * 0.035;
+        if (tt < 0) continue;
+        const sx = A.x + dx * tt, sy = A.y + dy * tt;
+        hline(x, sx - ux * 3, sy - uy * 3, sx + ux * 3, sy + uy * 3,
+          hexA('#7fa8ff', gA(0.28 * (1 - s / 7))), 2.2);
+      }
+      blitGlow(x, '#cfe4ff', px, py, 16, 0.75);
+      x.beginPath(); x.arc(px, py, 2.6, 0, Math.PI * 2);
+      x.fillStyle = '#ffffff'; x.fill();
+      /* vesicle release at the terminal */
+      if (t > 0.9 && !HF_CFG.quiet) {
+        for (let v = 0; v < 3; v++) {
+          const va = Math.atan2(uy, ux) + (v - 1) * 0.5;
+          const vd = (t - 0.9) * 60;
+          x.beginPath(); x.arc(B.x + Math.cos(va) * (6 + vd), B.y + Math.sin(va) * (6 + vd), 1.4, 0, Math.PI * 2);
+          x.fillStyle = hexA(HF_CFG.accent, gA(0.5 * (1 - (t - 0.9) * 8))); x.fill();
+        }
+      }
+      if (k === 0 && now.calls[0] && HF_CFG.labels) {
+        x.textBaseline = 'top'; x.font = '700 8px ' + FONT;
+        x.fillStyle = hexA(now.calls[0].cat.color, 0.85);
+        x.fillText(ellip(now.calls[0].name, 12), px + 9, py - 13);
+      }
+    }
+
+    /* somata: workers get a big neuron, others are interneurons */
+    nodes.forEach(function (nd, i) {
+      const isWorker = i < now.workers.length;
+      const wk = isWorker ? now.workers[i] : null;
+      const fire = 0.5 + 0.5 * Math.sin(M_T * (1.1 + 1.8 * (wk ? wk.load : 0)) + nd.ph);
+      const base = isWorker ? 5.5 + 5 * (wk ? wk.load : 0) : 2.4;
+      const col = isWorker ? wk.color : '#7f92b8';
+      x.beginPath();
+      /* dendrites */
+      const dn = isWorker ? dens(7) : 3;
+      for (let d = 0; d < dn; d++) {
+        const da = nd.ph + d * 2.399;
+        const dl = base * (2.2 + 0.8 * Math.sin(M_T * 0.9 + d));
+        hline(x, nd.x, nd.y, nd.x + Math.cos(da) * dl, nd.y + Math.sin(da) * dl, hexA(col, gA(0.22)), 1);
+      }
+      if (isWorker && wk.load > 0.2) blitGlow(x, col, nd.x, nd.y, base * 5, 0.3 + 0.3 * fire);
+      x.beginPath(); x.arc(nd.x, nd.y, base * (0.92 + 0.12 * fire), 0, Math.PI * 2);
+      x.fillStyle = hexA(col, isWorker ? 0.8 : 0.4); x.fill();
+      x.beginPath(); x.arc(nd.x, nd.y, base * 0.42, 0, Math.PI * 2);
+      x.fillStyle = isWorker ? 'rgba(255,255,255,.85)' : 'rgba(200,210,230,.35)'; x.fill();
+      if (isWorker && HF_CFG.labels) {
+        x.textBaseline = 'top'; x.font = '700 8.5px ' + FONT;
+        x.fillStyle = hexA(col, wk.load > 0.25 ? 0.9 : 0.45);
+        x.fillText(ellip(wk.name, 10), nd.x + base + 5, nd.y - base - 9);
+      }
+    });
+
+    const pw = Math.min(360, w * 0.30), ph = 92;
+    taskPlate(x, 30, box.bot - ph - 10, pw, ph, now, HF_CFG.accent);
+
+    x.textAlign = 'right';
+    x.font = '500 9px ' + FONT; x.fillStyle = '#6b6f78';
+    x.fillText('神经元 ' + nodes.length + ' · 突触 ' + fibers.length + ' · 调用 ' + now.calls.length + ' · 速率 ' + (now.rate || 0), w - 30, box.bot - 16);
+    x.textAlign = 'left';
+    head(x, w, 'S Y N A P S E', '神经 · ' + now.phase, now.liveCount + ' 活跃 · ' + ellip(now.title, 24));
+  }
+
+  /* ============================================================
+     CASCADE 瀑布 — one channel per worker; each tool call is a
+     droplet that falls, then splashes in the basin.
+     ============================================================ */
+  function drawDashboard(x, w, h, dpr) {
+    const now = modeNow();
+    const box = modeBox(w, h);
+
+    const bg = bgLayer('cascade', w, h, dpr, function (g) {
+      stageBg(g, w, h, box, '#1f7fa8');
+      blitGlow(g, '#0e2438', w * 0.5, box.top, w * 0.62, 0.8);
+      blitGlow(g, HF_CFG.accent, w * 0.5, box.bot, w * 0.42, 0.07);
+    });
+    x.drawImage(bg, 0, 0, w, h);
+
+    const ws = now.workers.slice(0, 7);
+    if (!ws.length) return;
+    const cols = ws.length;
+    const top = box.y + 74, bot = box.bot - 46;
+    const spanW = Math.min(w - 80, cols * 235);
     const left = (w - spanW) / 2;
     const colW = spanW / cols;
 
-    const speed = HF_CFG.quiet ? 0 : 1;
-    list.forEach(function (a, i) {
+    /* basin */
+    x.beginPath();
+    x.moveTo(left - 12, bot + 12);
+    x.bezierCurveTo(w * 0.35, bot + 26, w * 0.65, bot + 26, left + spanW + 12, bot + 12);
+    x.strokeStyle = hexA(HF_CFG.accent, gA(0.18)); x.lineWidth = 1.2; x.stroke();
+
+    ws.forEach(function (wk, i) {
       const cxp = left + colW * (i + 0.5);
-      const act = a.active;
-      const col = a.color || '#8d939c';
-      blitGlow(x, col, cxp, top + 6, colW * 0.5, act ? 0.34 : 0.12);
-      x.font = '700 9px ' + FONT; x.textAlign = 'center'; x.textBaseline = 'top';
-      x.fillStyle = hexA(col, act ? 0.95 : 0.5);
-      x.fillText(ellip(a.name, 10), cxp, top - 16);
+      const load = wk.load;
+      const col = wk.color;
+      /* every channel keeps a visible structure, lit when the worker is live */
+      hline(x, cxp, top - 4, cxp, bot, hexA(col, gA(0.05 + 0.09 * load)), 1);
+      blitGlow(x, col, cxp, top, colW * 0.46, 0.16 + 0.34 * load);
+      blitGlow(x, col, cxp, bot, colW * 0.4, 0.1 + 0.2 * load);
+
+      x.textAlign = 'center'; x.textBaseline = 'top';
+      x.font = '700 9px ' + FONT; x.fillStyle = hexA(col, load > 0.25 ? 0.95 : 0.5);
+      x.fillText(ellip(wk.name, 10), cxp, top - 22);
+      x.font = '500 8px ' + FONT; x.fillStyle = hexA(col, load > 0.25 ? 0.6 : 0.28);
+      x.fillText(wk.calls.length ? (wk.calls.length + ' 调用') : (wk.state || ''), cxp, top - 11);
       x.textAlign = 'left';
 
-      const n = dens(act ? 16 : 7, 3, 26);
-      for (let k = 0; k < n; k++) {
-        const seed = (i * 7 + k * 13) % 97;
-        const ph = ((M_T * (0.28 + (seed % 7) * 0.03) * (act ? 1.6 : 0.7) + seed * 0.31) % 1);
+      /* ambient threads */
+      const amb = dens(load > 0.4 ? 22 : 11);
+      for (let k = 0; k < amb; k++) {
+        const seed = (i * 13 + k * 7) % 89;
+        const ph = ((M_T * (0.22 + (seed % 5) * 0.02) * (0.6 + load) + seed * 0.37) % 1);
         const y = top + ph * (bot - top);
-        const xoff = Math.sin(seed + ph * 6) * colW * 0.16;
-        const len = 10 + (seed % 9) * 3.2;
-        const al = (act ? 0.55 : 0.22) * Math.sin(Math.PI * ph);
-        const g2 = x.createLinearGradient(cxp + xoff, y, cxp + xoff, y + len);
-        g2.addColorStop(0, hexA(col, 0));
-        g2.addColorStop(0.4, hexA(col, gA(al)));
-        g2.addColorStop(1, hexA(col, 0));
-        x.strokeStyle = g2; x.lineWidth = (seed % 3 === 0) ? 1.5 : 0.9;
+        const xoff = Math.sin(seed + ph * 5) * colW * 0.14;
+        const len = 12 + (seed % 7) * 3.4;
+        const al = (0.16 + 0.3 * load) * Math.sin(Math.PI * ph);
+        x.strokeStyle = hexA(col, gA(al)); x.lineWidth = (seed % 3 === 0) ? 1.4 : 0.8;
         x.beginPath(); x.moveTo(cxp + xoff, y); x.lineTo(cxp + xoff + Math.sin(seed) * 2, y + len); x.stroke();
       }
-      /* basin */
-      const by = bot;
-      hline(x, cxp - colW * 0.34, by, cxp + colW * 0.34, by, hexA(col, act ? 0.4 : 0.14), 1);
-      if (act && !HF_CFG.quiet) {
+
+      /* droplets = real tool calls, each falling with its own label */
+      wk.calls.slice(0, 6).forEach(function (c, ci) {
+        const speed = 0.20 + (ci % 3) * 0.03;
+        const ph = ((M_T * speed + ci * 0.23) % 1);
+        const y = top + ph * (bot - top);
+        const jitter = Math.sin(c.at * 0.001) * colW * 0.12;
+        const dx = cxp + jitter;
+        const r = 3.6 + (c.idx === 0 ? 1.6 : 0);
+        blitGlow(x, c.cat.color, dx, y, r * 4, 0.45 + 0.25 * (c.idx === 0 ? 1 : 0));
+        x.beginPath();
+        x.moveTo(dx, y - r * 2.1);
+        x.quadraticCurveTo(dx + r, y - r * 0.2, dx, y + r * 0.9);
+        x.quadraticCurveTo(dx - r, y - r * 0.2, dx, y - r * 2.1);
+        x.fillStyle = hexA(c.cat.color, 0.9); x.fill();
+        if (c.idx === 0 && HF_CFG.labels) {
+          x.textAlign = 'left'; x.textBaseline = 'top';
+          x.font = '700 8px ' + FONT; x.fillStyle = hexA(c.cat.color, 0.9);
+          x.fillText(ellip(c.name, 11), dx + r + 4, y - 10);
+          if (c.ms) {
+            x.font = '500 7px ' + FONT; x.fillStyle = 'rgba(160,168,180,.6)';
+            x.fillText(Math.round(c.ms) + 'ms', dx + r + 4, y);
+          }
+        }
+      });
+
+      /* splash on the freshest call */
+      const fresh = wk.calls[0];
+      if (fresh && !HF_CFG.quiet && fresh.age < 6) {
+        const kk = 1 - fresh.age / 6;
         for (let r = 0; r < 3; r++) {
-          const t = ((M_T * 0.7 + r / 3) % 1);
           x.beginPath();
-          x.ellipse(cxp, by, colW * 0.1 + t * colW * 0.4, 3 + t * 5, 0, 0, Math.PI * 2);
-          x.strokeStyle = hexA(col, gA(0.4 * (1 - t))); x.lineWidth = 1; x.stroke();
+          x.ellipse(cxp, bot, colW * 0.08 + r * colW * 0.12 * (1 - kk), 3 + r * 4 * (1 - kk), 0, 0, Math.PI * 2);
+          x.strokeStyle = hexA(fresh.cat.color, gA(0.4 * kk * (1 - r / 3))); x.lineWidth = 1.1; x.stroke();
+        }
+        if (fresh.ms) {
+          x.textAlign = 'center'; x.textBaseline = 'top';
+          x.font = '600 8px ' + FONT; x.fillStyle = hexA(fresh.cat.color, 0.75 * kk);
+          x.fillText(Math.round(fresh.ms) + 'ms', cxp, bot + 20);
+          x.textAlign = 'left';
         }
       }
-      x.textBaseline = 'top'; x.textAlign = 'center';
-      x.font = '500 8px ' + FONT; x.fillStyle = hexA(col, act ? 0.7 : 0.32);
-      x.fillText(ellip(a.state || '', 9), cxp, by + 6);
-      x.textAlign = 'left';
     });
 
-    /* splash when a call lands (real feed) */
-    const last = now.feed[0];
-    if (last && !HF_CFG.quiet) {
-      const dt = Date.now() - (last.t || 0);
-      if (dt < 1400) {
-        const k = 1 - dt / 1400;
-        const cxp = left + colW * 0.5;
-        for (let r = 0; r < 4; r++) {
-          x.beginPath();
-          x.arc(cxp, bot, 6 + r * 16 * (1 - k), 0, Math.PI * 2);
-          x.strokeStyle = hexA(HF_CFG.accent, gA(0.35 * k * (1 - r / 4))); x.lineWidth = 1.2; x.stroke();
-        }
-      }
-    }
-
-    /* current task plate, anchored above the main column */
-    const pw = Math.min(360, w * 0.30), ph = 88;
-    const pcx = left + colW * 0.5;
-    const py0 = top + 6;
-    plate(x, pcx - pw / 2, py0, pw, ph, HF_CFG.accent, 0.14);
-    const px0 = pcx - pw / 2;
-    x.textBaseline = 'top'; x.textAlign = 'left';
-    x.font = '600 8px ' + FONT; x.fillStyle = hexA(HF_CFG.accent, 0.75);
-    x.fillText('当前任务', px0 + 12, py0 + 9);
-    x.font = '800 13px ' + FONT; x.fillStyle = '#f4f5f7';
-    x.fillText(ellip(now.title, 24), px0 + 12, py0 + 23);
-    x.font = '800 17px ' + FONT; x.fillStyle = now.busy ? HF_CFG.accent : '#c9ced6';
-    x.fillText(ellip(now.toolName || (now.busy ? now.phase : '待命'), 18), px0 + 12, py0 + 41);
-    x.font = '500 9px ' + FONT; x.fillStyle = '#7d838c';
-    x.fillText(ellip(now.toolArgs || ('T' + now.turn + ' · S' + now.step), Math.floor((pw - 30) / 5.2)), px0 + 12, py0 + 64);
+    const pw = Math.min(400, w * 0.30), ph = 92;
+    taskPlate(x, (w - pw) / 2, box.y + 4, pw, ph, now, HF_CFG.accent, 17);
 
     x.textAlign = 'right';
     x.font = '500 9px ' + FONT; x.fillStyle = '#6b6f78';
-    x.fillText('速率 ' + (now.rate || 0) + ' · 工具 ' + now.tools + ' · 事件 ' + now.events, w - 30, box.bot - 12);
+    x.fillText('通道 ' + cols + ' · 调用 ' + now.calls.length + ' · 速率 ' + (now.rate || 0), w - 30, box.bot - 8);
     x.textAlign = 'left';
-
-    head(x, w, 'C A S C A D E', '瀑布 · ' + cols + ' 流', now.busyCount + ' 活动 · ' + ellip(now.title, 26));
+    head(x, w, 'C A S C A D E', '瀑布 · ' + cols + ' 流', now.liveCount + ' 活跃 · ' + ellip(now.title, 24));
   }
 
   /* ============================================================
-     AURORA 极光 — drifting ribbons
+     AURORA 极光 — ribbons are workers; every call becomes a knot
+     of light travelling along its ribbon.
      ============================================================ */
-  function drawAurora(x, w, h) {
+  function drawAurora(x, w, h, dpr) {
     const now = modeNow();
     const box = modeBox(w, h);
-    x.fillStyle = '#03040a'; x.fillRect(0, 0, w, h);
-    blitGlow(x, '#101a3a', w * 0.5, box.cy, w * 0.6, 0.5);
 
-    const bands = dens(5, 3, 8);
+    const bg = bgLayer('aurora', w, h, dpr, function (g) {
+      stageBg(g, w, h, box, '#2b3fa8');
+      blitGlow(g, '#101a3a', w * 0.5, box.cy, w * 0.62, 0.7);
+      blitGlow(g, '#1a1430', w * 0.22, box.cy + box.h * 0.2, w * 0.4, 0.4);
+    });
+    x.drawImage(bg, 0, 0, w, h);
+
+    const ws = now.workers.slice(0, 6);
+    const bands = Math.max(3, ws.length);
     const t = HF_CFG.quiet ? 0 : M_T;
-    for (let b = 0; b < bands; b++) {
-      const yBase = box.y + 30 + (box.h - 60) * ((b + 0.5) / bands);
-      const hue = [HF_CFG.accent, '#7ef0a8', '#a78bfa', '#ff9f68', '#f0a6c6', '#8fe3ff', '#98e0cf', '#ffd166'][b % 8];
-      const amp = 26 + (b % 3) * 16;
-      const g2 = x.createLinearGradient(0, yBase - amp, 0, yBase + amp);
+
+    ws.forEach(function (wk, b) {
+      const yBase = box.y + 56 + (box.h - 120) * ((b + 0.5) / bands);
+      const load = wk.load;
+      const hue = wk.color || HF_CFG.accent;
+      const amp = 20 + 26 * load;
+      const thick = 26 + 40 * load;
+
+      const g2 = x.createLinearGradient(0, yBase - thick, 0, yBase + thick);
       g2.addColorStop(0, hexA(hue, 0));
-      g2.addColorStop(0.5, hexA(hue, gA(0.16 + 0.03 * (b % 3))));
+      g2.addColorStop(0.45, hexA(hue, gA(0.14 + 0.1 * load)));
+      g2.addColorStop(0.55, hexA(hue, gA(0.2 + 0.12 * load)));
       g2.addColorStop(1, hexA(hue, 0));
       x.beginPath();
       x.moveTo(0, yBase);
-      for (let px = 0; px <= w; px += 24) {
-        const yy = yBase + Math.sin(px * 0.0042 + t * 0.5 + b * 1.1) * amp * 0.5
-          + Math.sin(px * 0.0011 + t * 0.22 + b) * amp;
-        x.lineTo(px, yy);
+      for (let px = 0; px <= w; px += 20) {
+        x.lineTo(px, yBase + Math.sin(px * 0.0040 + t * 0.45 + b * 1.1) * amp * 0.55
+          + Math.sin(px * 0.0011 + t * 0.2 + b) * amp);
       }
-      for (let px = w; px >= 0; px -= 24) {
-        const yy = yBase + Math.sin(px * 0.0042 + t * 0.5 + b * 1.1) * amp * 0.5
-          + Math.sin(px * 0.0011 + t * 0.22 + b) * amp + amp * 0.55;
-        x.lineTo(px, yy);
+      for (let px = w; px >= 0; px -= 20) {
+        x.lineTo(px, yBase + thick + Math.sin(px * 0.0040 + t * 0.45 + b * 1.1) * amp * 0.55
+          + Math.sin(px * 0.0011 + t * 0.2 + b) * amp);
       }
-      x.closePath();
-      x.fillStyle = g2; x.fill();
-      /* leading edge */
+      x.closePath(); x.fillStyle = g2; x.fill();
       x.beginPath();
-      for (let px = 0; px <= w; px += 24) {
-        const yy = yBase + Math.sin(px * 0.0042 + t * 0.5 + b * 1.1) * amp * 0.5
-          + Math.sin(px * 0.0011 + t * 0.22 + b) * amp;
+      for (let px = 0; px <= w; px += 20) {
+        const yy = yBase + Math.sin(px * 0.0040 + t * 0.45 + b * 1.1) * amp * 0.55
+          + Math.sin(px * 0.0011 + t * 0.2 + b) * amp;
         if (px === 0) x.moveTo(px, yy); else x.lineTo(px, yy);
       }
-      x.strokeStyle = hexA(hue, gA(0.28)); x.lineWidth = 1.1; x.stroke();
-    }
+      x.strokeStyle = hexA(hue, gA(0.22 + 0.2 * load)); x.lineWidth = 1.1; x.stroke();
 
-    /* agent motes riding the ribbons */
-    now.agents.slice(0, 8).forEach(function (a, i) {
-      const yBase = box.y + 30 + (box.h - 60) * (((i % bands) + 0.5) / bands);
-      const px = ((M_T * (0.02 + (i % 4) * 0.008) + i * 0.13) % 1) * w;
-      const yy = yBase + Math.sin(px * 0.0042 + t * 0.5 + (i % bands) * 1.1) * 16;
-      if (a.active) blitGlow(x, a.color || '#8d939c', px, yy, 30, 0.5);
-      x.beginPath(); x.arc(px, yy, a.active ? 3.6 : 1.8, 0, Math.PI * 2);
-      x.fillStyle = hexA(a.color || '#8d939c', a.active ? 1 : 0.4); x.fill();
-      const lpx = px + 7, lpy = yy - 11;
-      const hw2 = Math.min(360, w * 0.30) / 2 + 12;
-      const inPlate = lpx > box.cx - hw2 && lpx < box.cx + hw2 && lpy > box.y + 22 && lpy < box.y + 134;
-      if (HF_CFG.labels && a.active && !inPlate) {
-        x.textBaseline = 'top';
-        x.font = '700 8.5px ' + FONT; x.fillStyle = hexA(a.color || '#8d939c', 0.9);
-        x.fillText(ellip(a.name, 11), lpx, lpy);
+      /* knots = that worker's calls travelling along the ribbon */
+      wk.calls.slice(0, 7).forEach(function (c, ci) {
+        const prog = ((c.at * 0.00004 + t * (0.03 + 0.02 * load) + ci * 0.13) % 1);
+        const px = prog * w;
+        const yy = yBase + Math.sin(px * 0.0040 + t * 0.45 + b * 1.1) * amp * 0.55
+          + Math.sin(px * 0.0011 + t * 0.2 + b) * amp + thick * 0.35;
+        const r = c.idx === 0 ? 4.2 : 2.6;
+        blitGlow(x, c.cat.color, px, yy, r * (c.idx === 0 ? 6 : 3.4), c.idx === 0 ? 0.6 : 0.32);
+        x.beginPath(); x.arc(px, yy, r, 0, Math.PI * 2);
+        x.fillStyle = hexA(c.cat.color, 0.95); x.fill();
+        if (c.idx === 0 && HF_CFG.labels) {
+          x.textBaseline = 'top'; x.textAlign = 'left';
+          x.font = '700 8.5px ' + FONT; x.fillStyle = hexA(c.cat.color, 0.95);
+          x.fillText(ellip(c.name, 12), px + r + 5, yy - 10);
+          if (c.ms) {
+            x.font = '500 7.5px ' + FONT; x.fillStyle = 'rgba(165,172,184,.65)';
+            x.fillText(c.ms >= 1000 ? (c.ms / 1000).toFixed(1) + 's' : Math.round(c.ms) + 'ms', px + r + 5, yy + 1);
+          }
+        }
+      });
+
+      if (HF_CFG.labels) {
+        x.textBaseline = 'top'; x.textAlign = 'left';
+        x.font = '700 9px ' + FONT; x.fillStyle = hexA(hue, load > 0.25 ? 0.85 : 0.4);
+        x.fillText(ellip(wk.name, 11), 16, yBase - 14);
       }
     });
 
-    const pw = Math.min(360, w * 0.30), ph = 86;
-    nowPlate(x, box.cx, box.y + 34 + ph / 2, pw, ph, now, HF_CFG.accent);
+    const pw = Math.min(380, w * 0.30), ph = 88;
+    taskPlate(x, (w - pw) / 2, box.y + 2, pw, ph, now, HF_CFG.accent, 17);
 
     x.textAlign = 'right';
     x.font = '500 9px ' + FONT; x.fillStyle = '#6b6f78';
-    x.fillText('速率 ' + (now.rate || 0) + ' · 工具 ' + now.tools + ' · 事件 ' + now.events, w - 30, box.bot - 12);
+    x.fillText('光带 ' + bands + ' · 调用 ' + now.calls.length + ' · 速率 ' + (now.rate || 0), w - 30, box.bot - 12);
     x.textAlign = 'left';
-    head(x, w, 'A U R O R A', '极光 · ' + now.phase, now.busyCount + ' 活动 · ' + ellip(now.title, 28));
+    head(x, w, 'A U R O R A', '极光 · ' + bands + ' 带', now.liveCount + ' 活跃 · ' + ellip(now.title, 24));
   }
 
   /* ---------- frame driver ---------- */
@@ -1656,22 +1823,36 @@ function ingest(st) {
           M_DT = Math.min(0.06, Math.max(0.004, (n - M_PREV) / 1000 || 0.016));
           M_PREV = n;
           if (!HF_CFG.quiet) M_T += M_DT;
-          const dprMax = HF_CFG.perf === 'gpu' ? 2 : HF_CFG.perf === 'saver' ? 1 : 1.5;
-          const dpr = Math.min(window.devicePixelRatio || 1, dprMax);
+
+          /* adaptive quality: protect the frame budget on weak GPUs */
+          M_FRAMES++;
+          if (n - M_FPS_AT > 900) {
+            M_FPS = M_FRAMES * 1000 / (n - M_FPS_AT);
+            M_FRAMES = 0; M_FPS_AT = n;
+            const cap = HF_CFG.perf === 'gpu' ? 1 : HF_CFG.perf === 'saver' ? 0.45 : 0.8;
+            let want = M_FPS < 24 ? M_QP - 0.18 : M_FPS < 38 ? M_QP - 0.06 : M_FPS > 52 ? M_QP + 0.08 : M_QP;
+            M_QP = Math.max(0.35, Math.min(cap, want));
+          }
+
+          const dprMax = HF_CFG.perf === 'gpu' ? 1.75 : HF_CFG.perf === 'saver' ? 1 : 1.4;
+          const dpr = Math.min(window.devicePixelRatio || 1, dprMax) * (M_QP < 0.6 ? 0.85 : 1);
           const w = Math.max(10, c.clientWidth), h = Math.max(10, c.clientHeight);
           if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
           const x = c.getContext('2d');
-          x.setTransform(dpr, 0, 0, dpr, 0, 0);
-          x.clearRect(0, 0, w, h);
-          x.globalAlpha = 1; x.setLineDash([]); x.textAlign = 'left';
-          if (HF_MODE === 'cloud') drawCloud(x, w, h);
-          else if (HF_MODE === 'orbital') drawOrbital(x, w, h);
-          else if (HF_MODE === 'grid') drawGrid(x, w, h);
-          else if (HF_MODE === 'dash') drawDashboard(x, w, h);
-          else if (HF_MODE === 'aurora') drawAurora(x, w, h);
+          const fx = ensureFX(w, h, dpr);
+          const s = fx.scene.getContext('2d');
+          s.setTransform(dpr, 0, 0, dpr, 0, 0);
+          s.clearRect(0, 0, w, h);
+          s.globalAlpha = 1; s.setLineDash([]); s.textAlign = 'left';
+          if (HF_MODE === 'cloud') drawCloud(s, w, h, dpr);
+          else if (HF_MODE === 'orbital') drawOrbital(s, w, h, dpr);
+          else if (HF_MODE === 'grid') drawGrid(s, w, h, dpr);
+          else if (HF_MODE === 'dash') drawDashboard(s, w, h, dpr);
+          else if (HF_MODE === 'aurora') drawAurora(s, w, h, dpr);
+          composite(x, c, fx, M_QP);
           if (HF_TRANS.from) {
             const ageT = performance.now() - HF_TRANS.start;
-            if (ageT < 420) { x.globalAlpha = Math.max(0, 1 - ageT / 420); x.drawImage(HF_TRANS.from, 0, 0, w, h); x.globalAlpha = 1; }
+            if (ageT < 380) { x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = Math.max(0, 1 - ageT / 380); x.drawImage(HF_TRANS.from, 0, 0); x.globalAlpha = 1; }
             else HF_TRANS.from = null;
           }
         }
