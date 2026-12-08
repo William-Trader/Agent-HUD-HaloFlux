@@ -640,7 +640,8 @@ function ingest(st) {
   function canvasCtx(id) {
     const c = document.getElementById(id);
     if (!c) return null;
-    const dpr = 2.5;   // fixed supersampling: the wallpaper forces devicePixelRatio 0.65
+    const _t = perfTier();
+    const dpr = _t === 'gpu' ? 2.5 : _t === 'saver' ? 1.3 : 1.8;   // supersampling scales with the machine
     const w = Math.max(10, c.clientWidth), h = Math.max(10, c.clientHeight);
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
       c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
@@ -1278,15 +1279,48 @@ function ingest(st) {
     const y1 = py * cb - z1 * sb, z2 = py * sb + z1 * cb;
     return { x: x1, y: y1, z: z2 };
   }
-  function perfTier() {
+  let _PERF_TIER = null, _PERF_GPU = null, _PERF_LASTV = '__none__';
+  function detectGPU() {
+    /* one-shot probe so perfTier() (called many times/frame) is a cached string */
+    try {
+      const c = document.createElement('canvas');
+      const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+      if (!gl) return 'none';
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const r = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : String(gl.getParameter(gl.RENDERER) || '');
+      try { const l = gl.getExtension('WEBGL_lose_context'); if (l) l.loseContext(); } catch (e) {}
+      return r || 'unknown';
+    } catch (e) { return 'unknown'; }
+  }
+  function computeTier() {
     const v = HF_CFG.perf || 'auto';
     if (v !== 'auto') return v;
     try {
-      const hw = navigator.hardwareConcurrency || 8;
-      const mem = navigator.deviceMemory || 8;
-      return (hw >= 16 && mem >= 8) ? 'gpu' : (hw >= 8 ? 'balanced' : 'saver');
+      const hw = navigator.hardwareConcurrency || 4;
+      const mem = navigator.deviceMemory || 4;
+      if (_PERF_GPU === null) _PERF_GPU = detectGPU();
+      const g = String(_PERF_GPU).toLowerCase();
+      const software = /basic render|software|llvmpipe|swiftshader|mesa offscreen|no gpu|none/.test(g);
+      const discrete = /nvidia|geforce|quadro|rtx|gtx|radeon (rx|hd)|apple m[0-9]|arc /.test(g);
+      const integrated = /intel.*(hd graphics|uhd|iris)|microsoft basic/.test(g) && !/arc/.test(g);
+      const px = (window.innerWidth || 1920) * (window.innerHeight || 1080) * (window.devicePixelRatio || 1);
+      /* full-screen glow at high dpr is brutal on integrated GPUs / software rasterisers */
+      if (software || hw <= 2 || mem <= 2) return 'saver';
+      if (discrete && hw >= 8) return 'gpu';
+      if (integrated && px > 3.2e6) return 'saver';
+      if (integrated && px > 2.0e6) return 'balanced';
+      if (hw >= 12 && mem >= 8 && !integrated) return 'gpu';
+      if (hw >= 6) return 'balanced';
+      return 'saver';
     } catch (e) { return 'balanced'; }
   }
+  function perfTier() {
+    const v = HF_CFG.perf || 'auto';
+    if (_PERF_TIER !== null && v === _PERF_LASTV) return _PERF_TIER;
+    _PERF_LASTV = v; _PERF_TIER = computeTier();
+    return _PERF_TIER;
+  }
+  function resetPerf() { _PERF_TIER = null; _PERF_LASTV = '__none__'; }
   const F_DISPLAY = '"Bahnschrift SemiCondensed","Segoe UI Semibold","DIN Alternate",Segoe UI,sans-serif';
   const FX = { scene: null, bloom: null, overlay: null, key: '', okey: '' };
   function ensureFX(w, h, dpr) {
@@ -3073,12 +3107,12 @@ function ingest(st) {
             M_FRAMES = 0; M_FPS_AT = n;
             const cap = perfTier() === 'gpu' ? 1 : perfTier() === 'saver' ? 0.45 : 0.8;
             let want = M_FPS < 24 ? M_QP - 0.18 : M_FPS < 38 ? M_QP - 0.06 : M_FPS > 52 ? M_QP + 0.08 : M_QP;
-            M_QP = Math.max(0.35, Math.min(cap, want));
+            M_QP = Math.max(perfTier() === 'saver' ? 0.3 : 0.35, Math.min(cap, want));
           }
 
           const tierNow = perfTier();
           /* clarity first: keep native resolution and let M_QP cut particle counts instead */
-          const dprMax = tierNow === 'gpu' ? 3 : tierNow === 'saver' ? 1.5 : 2;
+          const dprMax = tierNow === 'gpu' ? 3 : tierNow === 'saver' ? 1.25 : 2;
           const devDpr = window.devicePixelRatio || 1;
           M_HAIR = 1 / Math.max(1, Math.min(devDpr, dprMax));
           const dpr = Math.max(1, Math.min(devDpr, dprMax));

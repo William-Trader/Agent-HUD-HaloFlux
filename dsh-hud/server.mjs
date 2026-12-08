@@ -343,7 +343,7 @@ async function refreshLatestThread() {
   } catch (e) {}
 }
 try { refreshLatestThread(); } catch (e) {}
-setInterval(() => { refreshLatestThread(); }, 4000);
+setInterval(() => { if (clients.size > 0) refreshLatestThread(); }, 4000);
 let hookBusyUntil = 0;
 const hookLog = [];
 
@@ -550,6 +550,7 @@ const server = createServer(async (req, res) => {
     res.write('retry: 1000\n\n');
     clients.add(res);
     lastClientAt = Date.now();
+    try { tick(); } catch (e) {}
     req.on('close', () => clients.delete(res));
     return;
   }
@@ -576,6 +577,8 @@ const server = createServer(async (req, res) => {
 
 /* ---------------- poll loop ---------------- */
 function tick() {
+  /* no HUD connected -> do nothing: saves the per-cycle log stat/decode + collectAgents + JSON */
+  if (clients.size === 0) return;
   const files = listSessionFiles();
   const now = Date.now();
   for (const entry of files) {
