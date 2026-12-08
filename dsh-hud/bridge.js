@@ -1612,7 +1612,7 @@ function ingest(st) {
       const mine = feed.filter(function (f) { return !f.sid || f.sid === s.id; });
       workers.push({
         id: 's:' + (s.id || ''), name: 'DSH', kind: 'sess', color: '#E8EAEE',
-        state: s.status || 'idle', task: s.title || '',
+        state: s.status || 'idle', task: s.title || '', turn: s.turn || 0, steps: s.steps || s.step || 0,
         active: s.status === 'tool' || s.status === 'thinking',
         tool: pend ? String(pend.name || '') : '', args: pend ? String(pend.args || '') : '',
         at: s.lastTime || 0, feed: mine,
@@ -2023,7 +2023,7 @@ function ingest(st) {
     /* leader line out to a real glass slab, so the readout never floats on the rings */
     const la = -Math.PI * 0.78;
     const lx0 = cx + Math.cos(la) * R * 1.02, ly0 = cy + Math.sin(la) * R * 1.02;
-    const pw2 = Math.min(380, w * 0.22), ph2 = 62 * LBL;
+    const pw2 = Math.min(300, w * 0.175), ph2 = 54 * LBL;
     const px2 = Math.max(24, cx - R * 2.1 - pw2), py2 = Math.max(box.y + 6, cy - R * 1.5 - ph2 * 0.5);
     hline(x, lx0, ly0, px2 + pw2, py2 + ph2 * 0.5, hexA(accent, 0.42), M_HAIR * 1.2 * LBL);
     glassSlab(x, px2, py2, pw2, ph2, accent, 1);
@@ -2031,12 +2031,12 @@ function ingest(st) {
     x.textAlign = 'left'; x.textBaseline = 'top';
     x.font = fsz(8, 600); x.fillStyle = hexA(accent, 0.92);
     x.fillText(d.label + ' · ' + ellip(d.agent, 12), px2 + 11 * LBL, py2 + 8 * LBL);
-    x.font = fsd(16, 700); x.fillStyle = '#ffffff';
-    x.fillText(ellip(d.tool || '—', 20), px2 + 11 * LBL, py2 + 21 * LBL);
-    x.font = fsz(8.5, 500); x.fillStyle = 'rgba(180,188,200,.88)';
-    x.fillText(ellip(d.args || ('T' + d.turn + ' · S' + d.step + ' · 调用 ' + d.calls), 34), px2 + 11 * LBL, py2 + 42 * LBL);
+    x.font = fsd(13.5, 700); x.fillStyle = '#ffffff';
+    x.fillText(ellip(d.tool || '—', 20), px2 + 11 * LBL, py2 + 19 * LBL);
+    x.font = fsz(8, 500); x.fillStyle = 'rgba(180,188,200,.88)';
+    x.fillText(ellip(d.args || ('T' + d.turn + ' · S' + d.step + ' · 调用 ' + d.calls), 30), px2 + 11 * LBL, py2 + 37 * LBL);
     if (d.elapsedTxt) {
-      x.textAlign = 'right'; x.font = fsd(12, 700); x.fillStyle = hexA(accent, 0.95);
+      x.textAlign = 'right'; x.font = fsd(11, 700); x.fillStyle = hexA(accent, 0.95);
       x.fillText(d.elapsedTxt, px2 + pw2 - 11 * LBL, py2 + 8 * LBL);
     }
     x.textAlign = 'left'; x.textBaseline = 'alphabetic';
@@ -2063,7 +2063,7 @@ function ingest(st) {
       for (let i = 0; i < cl.length; i++) if (cl[i].focus) { host = cl[i]; break; }
       if (!host) host = cl[cl.length - 1];
     }
-    const pw = Math.min(320, w * 0.20), ph = 74 * LBL;
+    const pw = Math.min(248, w * 0.155), ph = 58 * LBL;
     let px, py, ax, ay;
     const crowded = cl && cl.length > 8;
     if (host && !crowded) {
@@ -2094,16 +2094,16 @@ function ingest(st) {
     }
     /* the plaque */
     glassSlab(x, px, py, pw, ph, d.color, 1);
-    x.fillStyle = hexA(d.color, 0.9); x.fillRect(px, py + 10 * LBL, 2.2 * LBL, ph - 20 * LBL);
+    x.fillStyle = hexA(d.color, 0.9); x.fillRect(px, py + 9 * LBL, 2.2 * LBL, ph - 18 * LBL);
     x.textBaseline = 'top'; x.textAlign = 'left';
     x.font = fsz(7.5, 600); x.fillStyle = hexA(d.color, 1);
     x.fillText(d.label + ' · ' + ellip(d.agent, 12), px + 11 * LBL, py + 8 * LBL);
-    x.font = fsd(14, 700); x.fillStyle = '#ffffff';
-    x.fillText(ellip(d.tool || '—', 20), px + 11 * LBL, py + 20 * LBL);
-    x.font = fsz(8, 500); x.fillStyle = 'rgba(222,229,238,.97)';
-    x.fillText(ellip(d.args || d.title || '', 34), px + 11 * LBL, py + 40 * LBL);
+    x.font = fsd(12.5, 700); x.fillStyle = '#ffffff';
+    x.fillText(ellip(d.tool || '—', 20), px + 11 * LBL, py + 18 * LBL);
+    x.font = fsz(7.5, 500); x.fillStyle = 'rgba(222,229,238,.97)';
+    x.fillText(ellip(d.args || d.title || '', 30), px + 11 * LBL, py + 33 * LBL);
     /* raster: the last real calls as ticks, height = duration, red = failed */
-    const rx0 = px + 11 * LBL, ry0 = py + ph - 16 * LBL, rw = pw - 22 * LBL;
+    const rx0 = px + 11 * LBL, ry0 = py + ph - 15 * LBL, rw = pw - 22 * LBL;
     x.fillStyle = 'rgba(255,255,255,.08)'; x.fillRect(rx0, ry0 + 8 * LBL, rw, M_HAIR * LBL);
     const n = Math.min(18, now.calls.length);
     const maxms = Math.max(1, now.calls.slice(0, n).reduce(function (m, c) { return Math.max(m, c.ms || 0); }, 1));
@@ -2117,7 +2117,7 @@ function ingest(st) {
     x.font = fsz(7, 500); x.fillStyle = 'rgba(150,158,170,.78)';
     x.fillText('最近 ' + n + ' 次调用', rx0, ry0 + 11 * LBL);
     if (d.elapsedTxt) {
-      x.textAlign = 'right'; x.font = fsd(12, 700); x.fillStyle = hexA(accent, 0.95);
+      x.textAlign = 'right'; x.font = fsd(11, 700); x.fillStyle = hexA(accent, 0.95);
       x.fillText(d.elapsedTxt, px + pw - 12 * LBL, py + 9 * LBL);
       x.textAlign = 'left';
     }
@@ -2161,7 +2161,7 @@ function ingest(st) {
       x.fillRect(gx + gw - tl, ty, tl, Math.max(1.2, 1.6 * LBL));
     }
     /* floating tag rides the water line */
-    const tw = Math.min(320, w * 0.17), th = 62 * LBL;
+    const tw = Math.min(286, w * 0.155), th = 56 * LBL;
     const tx = gx + gw + 14 * LBL, ty2 = Math.max(gy, Math.min(gy + gh - th, gy + gh - wh - th * 0.5));
     hline(x, gx + gw, gy + gh - wh, tx, ty2 + th * 0.5, hexA(accent, 0.4), M_HAIR * 1.2 * LBL);
     glassSlab(x, tx, ty2, tw, th, accent, 1);
@@ -2596,6 +2596,31 @@ function ingest(st) {
         }
       }
 
+      /* 逐轮 / 会话 缔结: a ring of synaptic turn-nodes around THIS neuron's own soma.
+         Count = the real turn number (DSH session neurons carry turn/steps); the newest
+         turn is the live bouton. An idle neuron (turn 0) draws nothing — never faked. */
+      const turnN = Math.max(0, Math.min(12, o.wk.turn || 0));
+      if (turnN > 0) {
+        const rr = somaR * 2.35;
+        x.beginPath(); x.ellipse(o.X, o.Y, rr, rr * 0.82, 0, 0, Math.PI * 2);
+        x.strokeStyle = hexA(o.col, a * 0.20); x.lineWidth = M_HAIR * 1.2 * LBL; x.stroke();
+        for (let tn = 0; tn < turnN; tn++) {
+          const ta = (tn / turnN) * Math.PI * 2 - Math.PI / 2 + spinA;
+          const tx2 = o.X + Math.cos(ta) * rr, ty2 = o.Y + Math.sin(ta) * rr * 0.82;
+          const cur = (tn === turnN - 1);
+          hline(x, o.X, o.Y, tx2, ty2, hexA(cur ? '#dcecff' : o.col, a * (cur ? 0.62 : 0.22)), (cur ? M_HAIR * 1.8 : M_HAIR) * LBL);
+          x.beginPath(); x.arc(tx2, ty2, (cur ? 3.7 : 2.2) * k, 0, Math.PI * 2);
+          x.fillStyle = hexA(cur ? '#f2f7ff' : o.col, a * (cur ? 1 : 0.62)); x.fill();
+          if (cur) blitGlow(x, '#bcd8ff', tx2, ty2, 16 * k, a * (o.live && !HF_CFG.quiet ? 0.66 : 0.32));
+        }
+        if (HF_CFG.labels) {
+          x.font = fsz(8, 700); x.textAlign = 'center'; x.textBaseline = 'top';
+          x.fillStyle = hexA('#cfe0ff', a * 0.85);
+          x.fillText('轮 ' + turnN + (o.wk.steps ? ' · 步 ' + o.wk.steps : ''), o.X, o.Y + rr + 4 * LBL);
+          x.textAlign = 'left'; x.textBaseline = 'alphabetic';
+        }
+      }
+
       /* Axon chains = information links of this agent's own tasks.
          One chain per recent task line (up to 3); different sessions are different
          neurons, so a busier agent visibly fans out more chains. */
@@ -2737,6 +2762,32 @@ function ingest(st) {
       g.fillStyle = surf; g.fillRect(0, NEARY - 30, w, 52);
     });
     x.drawImage(bg, 0, 0, w, h);
+    /* 音阶 · 由远及近: a perspective scale-staircase walking down the centre axis toward the
+       viewer. Walk speed = the real event rate; rungs light up for the most recent real calls
+       (colour = call category, red = failed). Nothing moves on a decorative timer. */
+    const RUNGS = 15;
+    const beatSpd = Math.max(0.2, Math.min(2.6, (now.rate || 0) / 8));
+    const scroll = HF_CFG.quiet ? 0 : (M_T * 0.12 * beatSpd) % 1;
+    let prevY = 0, prevHw = 0, prevRc = null;
+    for (let ri = RUNGS - 1; ri >= 0; ri--) {          // far -> near, so near treads sit on top
+      let t = (ri + (1 - scroll)) / RUNGS;
+      t = Math.max(0, Math.min(1, t));
+      const yR = NEARY + (VPY - NEARY) * t;
+      const spread = 1 - t;
+      const hwR = 30 + w * 0.19 * spread;
+      const call = now.calls[ri];
+      const lit = !!call && (call.age || 99) < 10;
+      const rc = lit ? callCol(HF_CFG.accent, call) : HF_CFG.accent;
+      const ra = Math.min(0.8, (0.12 + 0.30 * spread) * (lit ? 1.5 : 0.8));
+      if (prevY) {                                       // riser between this and the nearer rung = a step
+        x.beginPath(); x.moveTo(VPX - prevHw, prevY); x.lineTo(VPX + prevHw, prevY);
+        x.lineTo(VPX + hwR, yR); x.lineTo(VPX - hwR, yR); x.closePath();
+        x.fillStyle = hexA(prevRc, ra * 0.14); x.fill();
+      }
+      hline(x, VPX - hwR, yR, VPX + hwR, yR, hexA(rc, ra), (M_HAIR * 1.2 + 3.4 * spread) * LBL);
+      if (lit) blitGlow(x, rc, VPX, yR, hwR * 0.7, 0.16 * spread + 0.05);
+      prevY = yR; prevHw = hwR; prevRc = rc;
+    }
     const ws = now.workers.slice(0, P_CH);
     if (!ws.length) return;
     const cols = ws.length;
