@@ -531,6 +531,7 @@ function ingest(st) {
         }
         return h;
       })(),
+      '</section>',
       '<section class="panels hf-mini" id="hf-mini">',
       '<div class="p"><h3>硬件</h3><div class="hf-use" id="hfHW"></div></div>',
       '<div class="p"><h3>进度</h3><div class="hf-big" id="hfProg">第 0 轮</div>',
