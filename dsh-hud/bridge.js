@@ -479,11 +479,11 @@ function ingest(st) {
   const NATIVE_IDS = ['now', 'tools', 'rate', 'mix'];   // these four reproduce the ORIGINAL boxes exactly
   const STYLE_PANELS = {
     flow: ['now', 'tools', 'rate', 'mix'],
-    cloud: ['now', 'tools', 'usage', 'mix'],
-    orbital: ['now', 'agents', 'rate', 'sessions'],
-    grid: ['now', 'tools', 'errors', 'mix'],
+    cloud: ['now', 'tools', 'rate', 'mix'],
+    orbital: ['now', 'tools', 'rate', 'mix'],
+    grid: ['now', 'tools', 'rate', 'mix'],
     dash: ['now', 'tools', 'rate', 'mix'],
-    aurora: ['now', 'usage', 'rate', 'agents']
+    aurora: ['now', 'tools', 'rate', 'mix']
   };
   function resolveSlots() {
     const custom = !!(HF_CFG.panelCustom && HF_CFG.panelMain && HF_CFG.panelMain.length === 4);
@@ -508,12 +508,18 @@ function ingest(st) {
   }
 
   function buildPanels() {
-    const sec = document.querySelector('.panels');
-    if (!sec) return;
-    const wrap = document.createElement('div');
-    wrap.id = 'hf-bottom';
+    let wrap = document.getElementById('hf-bottom');
+    const first = !wrap;
+    if (first) {
+      const sec = document.querySelector('.panels');
+      if (!sec) return;
+      wrap = document.createElement('div');
+      wrap.id = 'hf-bottom';
+      sec.replaceWith(wrap);
+    }
+    try { document.querySelectorAll('#hf-bottom #hf-bottom').forEach(function (n) { n.remove(); }); } catch (e) {}
     wrap.innerHTML = [
-      '<section class="panels" id="hf-main">',
+      '<section class="panels" id="hf-main" style="grid-template-columns:' + resolveSlots().map(function (s) { return s.w; }).join('fr ') + 'fr">',
       (function () {
         const slots = resolveSlots(); let h = '';
         for (const s of slots) {
@@ -535,13 +541,14 @@ function ingest(st) {
       '<div class="p"><h3>其他 AI</h3><div class="feed" id="hfAgents"></div></div>',
       '</section>'
     ].join('');
-    sec.replaceWith(wrap);
+    // container is placed above (first build only)
 
+    if (first) {
     const css = document.createElement('style');
     css.textContent = [
       '#dsh-ext,#dsh-usage{display:none !important}',
       '#hf-bottom{display:block;padding:8px 12px 12px;background:linear-gradient(180deg,transparent,var(--strip,rgba(3,4,10,.5)));border-top:1px solid var(--hair,rgba(143,227,255,.18))}',
-      '#hf-main{display:grid;grid-template-columns:' + resolveSlots().map(s => s.w + 'fr').join(' ') + ' !important;gap:8px;padding:0 !important}',
+      '#hf-main{display:grid;gap:8px;padding:0 !important}',
       '#hf-mini{display:grid;grid-template-columns:1.15fr 1fr 1.3fr 0.95fr 0.95fr 1.1fr !important;gap:8px;padding:0 !important;margin-top:8px}',
       '#hf-bottom .p{background:var(--panel,rgba(10,13,20,.72));border:1px solid var(--line,rgba(255,255,255,.09));border-top:1px solid var(--hair,rgba(143,227,255,.28));height:clamp(100px,11vh,136px);padding:7px 10px 6px;overflow:hidden;display:flex;flex-direction:column;border-radius:3px}',
       '#hf-bottom[data-ps="glass"] .p{backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px)}',
@@ -621,10 +628,11 @@ function ingest(st) {
       '#hf-main .pbody .rate-head span{font:600 9px/1 ' + FONT + ';color:#9aa0aa}'
     ].join('\n');
     document.head.appendChild(css);
-    PANELS_READY = true;
     setTimeout(() => { try { setParam('ringWidth', 1.72, true); } catch (e) {} }, 800);
     try { drawAdv = () => {}; drawDiff = () => {}; drawVal = () => {}; drawIdx = () => {}; } catch (e) {}
     setInterval(drawMini, 700);
+    }
+    PANELS_READY = true;
     applyTheme();
   }
 
