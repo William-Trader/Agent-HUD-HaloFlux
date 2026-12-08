@@ -451,11 +451,23 @@ function ingest(st) {
       el.className = 'feed'; el.innerHTML = rows.join('') || '<div>暂无</div>';
     } },
     progress: { label: '进度', render(el, st) {
-      const sess = st.sessions || [], top = sess[0] || {}, active = sess.filter(s => s && (s.status === 'tool' || s.status === 'thinking')).length;
-      el.className = 'hf-use';
-      el.innerHTML = '<div class="mnow"><b>第 ' + (top.turn || 0) + ' 轮 · ' + (top.steps || 0) + ' 步</b></div>' +
-        '<div>工具 ' + (top.tools || 0) + ' 次 · 报错 ' + (top.errors || 0) + ' 次</div>' +
-        '<div>' + sess.length + ' 会话' + (active > 1 ? ' · ' + active + ' 活跃' : '') + '</div>';
+      const rows = [];
+      for (const s of (st.sessions || [])) if (s && (s.turn || s.steps || s.step || s.tools)) rows.push({ name: 'DSH', turn: s.turn || 0, steps: s.steps || s.step || 0, active: s.status === 'tool' || s.status === 'thinking' });
+      for (const a of (st.agents || [])) if (a && (a.turn || a.steps)) rows.push({ name: a.name || 'AI', turn: a.turn || 0, steps: a.steps || 0, active: !!a.active });
+      rows.sort(function (x, y) { return (y.active ? 1 : 0) - (x.active ? 1 : 0) || (y.turn + y.steps) - (x.turn + x.steps); });
+      el.className = '';
+      if (!rows.length) { el.innerHTML = '<div class="mnow"><b>待命</b></div><div>各智能体暂无轮次记录</div>'; return; }
+      let tSum = 0, sSum = 0; for (const r of rows) { tSum += r.turn; sSum += r.steps; }
+      const maxS = Math.max.apply(null, rows.map(function (r) { return Math.max(1, r.turn + r.steps); }));
+      const head = '<div class="mnow"><b>共 ' + tSum + ' 轮 · ' + sSum + ' 步</b></div>';
+      const body = rows.slice(0, 4).map(function (r) {
+        const pct = Math.max(8, Math.round(Math.min(1, (r.turn + r.steps) / maxS) * 100));
+        return '<div style="display:flex;align-items:center;gap:6px;margin:2px 0;opacity:' + (r.active ? 1 : 0.6) + '">' +
+          '<span style="flex:0 0 46px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(short(r.name, 7)) + '</span>' +
+          '<span style="flex:1;height:5px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden"><i style="display:block;height:100%;width:' + pct + '%;background:' + (r.active ? 'var(--hp,#e8974a)' : '#5b6472') + '"></i></span>' +
+          '<span style="flex:0 0 62px;text-align:right;font-variant-numeric:tabular-nums">轮' + r.turn + '·步' + r.steps + '</span></div>';
+      }).join('');
+      el.innerHTML = head + body;
     } },
     sessions: { label: '会话', render(el, st) {
       const rows = (st.sessions || []).slice(0, 4).map(s => '<div><b>' + esc(s && s.title ? short(s.title, 14) : '会话') + '</b> ' + (s && s.status === 'tool' ? '干活' : s && s.status === 'thinking' ? '思考' : '空闲') + '</div>');
@@ -770,13 +782,19 @@ function ingest(st) {
       }
     } catch (e) {}
 
-    // 进度
-    if ($('hfProg')) $('hfProg').textContent = '第 ' + (top.turn || 0) + ' 轮 · ' + (top.steps || 0) + ' 步';
-    if ($('hfProgSub')) $('hfProgSub').textContent = '工具 ' + (top.tools || 0) + ' 次 · 报错 ' + (top.errors || 0) + ' 次';
+    // 进度（聚合：DSH 会话 + 各外部智能体的真实轮/步）
+    let pTurn = 0, pStep = 0, pTool = 0, pErr = 0;
+    for (const s of sess) { pTurn += s.turn || 0; pStep += (s.steps || s.step || 0); pTool += s.tools || 0; pErr += s.errors || 0; }
+    for (const a of (st.agents || [])) { pTurn += a.turn || 0; pStep += a.steps || 0; }
+    if (!pTool) pTool = tot.tools || 0;
+    if (!pErr) pErr = tot.errors || 0;
+    const actAg = (st.agents || []).filter(a => a && a.active);
+    if ($('hfProg')) $('hfProg').textContent = '第 ' + pTurn + ' 轮 · ' + pStep + ' 步';
+    if ($('hfProgSub')) $('hfProgSub').textContent = '工具 ' + pTool + ' 次 · 报错 ' + pErr + ' 次';
     if ($('hfProgSub2')) {
-      const sessN = (st.sessions || []).length;
-      const activeN = (st.sessions || []).filter(s => s && (s.status === 'tool' || s.status === 'thinking')).length;
-      $('hfProgSub2').textContent = sessN + ' 会话' + (activeN > 1 ? ' · ' + activeN + ' 活跃并行' : '') + (top.title ? ' · ' + short(top.title, 12) : '');
+      const activeN = actAg.length + sess.filter(s => s && (s.status === 'tool' || s.status === 'thinking')).length;
+      const lead = top.title || (actAg[0] && (actAg[0].title || actAg[0].name)) || '';
+      $('hfProgSub2').textContent = (sess.length ? sess.length + ' 会话' : (st.agents || []).length + ' 个智能体') + (activeN > 1 ? ' · ' + activeN + ' 活跃并行' : '') + (lead ? ' · ' + short(lead, 12) : '');
     }
 
     // 最近动作
@@ -803,7 +821,7 @@ function ingest(st) {
     if ($('hfWork')) {
       const wl = [];
       wl.push('<div>' + (top.title ? esc(short(top.title, 15)) : '无活跃会话') + '</div>');
-      wl.push('<div>第 ' + (top.turn || 0) + ' 轮 · ' + (top.steps || 0) + ' 步</div>');
+      wl.push('<div>第 ' + pTurn + ' 轮 · ' + pStep + ' 步</div>');
       wl.push('<div>速率 ' + (st.rate || 0) + '/分 · ' + (top.status === 'tool' ? '干活' : top.status === 'thinking' ? '思考' : '空闲') + '</div>');
       $('hfWork').innerHTML = wl.join('');
     }
@@ -1693,7 +1711,8 @@ function ingest(st) {
         id: 'a:' + a.id, name: a.name || 'AI', kind: 'ext', color: a.color || '#8d939c',
         state: stt, task: a.title || a.detail || '', dormant: dead,
         active: !dead && (!!a.active || /干活|执行|思考|生成|运行|使用中/.test(stt)),
-        tool: '', args: '', at: a.at || 0, feed: [], calls: [], model: a.model || ''
+        tool: '', args: '', at: a.at || 0, feed: [], calls: [], model: a.model || '',
+        turn: a.turn || 0, steps: a.steps || 0
       });
     });
     workers.forEach(function (w) {
@@ -1746,8 +1765,8 @@ function ingest(st) {
       agentName: focus ? focus.name : 'LOCAL',
       agentColor: focus ? focus.color : HF_CFG.accent,
       title: (focus && focus.task) || (allCalls[0] ? ('最近：' + allCalls[0].name) : '本机智能体待命'),
-      turn: (sessions[0] && sessions[0].turn) || 0,
-      step: (sessions[0] && sessions[0].step) || 0,
+      turn: workers.reduce(function (a, w) { return a + (w.turn || 0); }, 0),
+      step: workers.reduce(function (a, w) { return a + (w.steps || 0); }, 0),
       events: tot.events || 0, tools: tot.tools || 0, errors: tot.errors || 0,
       rate: st.rate || 0, liveCount: workers.filter(function (w) { return w.load > 0.25; }).length
     };

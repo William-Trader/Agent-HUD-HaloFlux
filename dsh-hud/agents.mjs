@@ -193,7 +193,12 @@ function probeCodex(now) {
   const model = meta.model || '';
   const title = meta.title || '';
   if (!active) state = '空闲';
-  return { id: 'codex', name: 'Codex', color: COLORS.codex, state: settle(state, ago), detail, active, at, model, title };
+  let cTurns = 0, cSteps = 0;
+  for (const r of recs) { const p = r.payload || {};
+    if (r.type === 'event_msg' && p.type === 'task_started') cTurns++;
+    else if (r.type === 'response_item' && (p.type === 'function_call' || p.type === 'custom_tool_call' || p.type === 'tool_call')) cSteps++;
+  }
+  return { id: 'codex', name: 'Codex', color: COLORS.codex, state: settle(state, ago), detail, active, at, model, title, turn: cTurns, steps: cSteps };
 }
 
 /* ---------------- WorkBuddy ----------------
@@ -261,9 +266,14 @@ function probeWorkBuddy(now) {
   if (!active) state = '空闲';
   const meta = workbuddySession(now);
   if (meta && meta.title) detail = shortText(meta.title, 44);
+  let wTurns = 0, wSteps = 0;
+  for (const r of recs) { const t = r.type;
+    if (t === 'message' && r.role === 'user') wTurns++;
+    else if (t === 'function_call') wSteps++;
+  }
   return {
     id: 'workbuddy', name: 'WorkBuddy', color: COLORS.workbuddy, state, detail, active, at: lastAt,
-    model: (meta && meta.model) || '', title: (meta && meta.title) || ''
+    model: (meta && meta.model) || '', title: (meta && meta.title) || '', turn: wTurns, steps: wSteps
   };
 }
 
@@ -292,7 +302,12 @@ function probeClaude(now) {
   }
   const active = ago < ACTIVE_MS;
   if (!active) state = '空闲';
-  return { id: 'claude', name: 'Claude Code', color: COLORS.claude, state: settle(state, ago), detail, active, at: f.mtimeMs };
+  let clTurns = 0, clSteps = 0;
+  for (const r of recs) {
+    if (r.type === 'user') clTurns++;
+    else if (r.type === 'assistant') { const m = r.message || {}; if (Array.isArray(m.content)) for (const c of m.content) if (c && c.type === 'tool_use') clSteps++; }
+  }
+  return { id: 'claude', name: 'Claude Code', color: COLORS.claude, state: settle(state, ago), detail, active, at: f.mtimeMs, turn: clTurns, steps: clSteps };
 }
 
 /* ---------------- Kimi Code ----------------
@@ -354,7 +369,14 @@ function probeKimi(now) {
   }
   const active = ago < ACTIVE_MS;
   if (!active) state = '空闲';
-  return { ...base, state: settle(state, ago), detail, active, at: f.mtimeMs, model, title: kimiMeta(f.path) };
+  let kTurns = 0, kMsgTool = 0, kLoopTool = 0;
+  for (const r of recs) { const t = r.type;
+    if (t === 'turn.prompt') kTurns++;
+    else if (t === 'context.append_message') { const m = r.message || {}; if (m.role === 'assistant' && Array.isArray(m.toolCalls)) kMsgTool += m.toolCalls.length; }
+    else if (t === 'context.append_loop_event') { const pt = String((((r.event || {}).part) || {}).type || ''); if (pt.indexOf('tool') >= 0 && pt.indexOf('begin') >= 0) kLoopTool++; }
+  }
+  const kSteps = Math.max(kMsgTool, kLoopTool);
+  return { ...base, state: settle(state, ago), detail, active, at: f.mtimeMs, model, title: kimiMeta(f.path), turn: kTurns, steps: kSteps };
 }
 
 /* ---------------- GitHub Copilot ----------------
@@ -403,7 +425,12 @@ function probeCopilot(now) {
   }
   const active = ago < ACTIVE_MS;
   if (!active) state = '空闲';
-  return { ...base, state: settle(state, ago), detail, active, at: f.mtimeMs, model };
+  let cpTurns = 0, cpSteps = 0;
+  for (const r of recs) { const t = r.type;
+    if (t === 'user.message') cpTurns++;
+    else if (t === 'tool.execution_start') cpSteps++;
+  }
+  return { ...base, state: settle(state, ago), detail, active, at: f.mtimeMs, model, turn: cpTurns, steps: cpSteps };
 }
 
 /* ---------------- Grok Build（xAI 终端编程助手） ----------------
@@ -475,7 +502,10 @@ function probeGrok(now) {
   }
   const active = (now - at) < ACTIVE_MS;
   if (!active) state = '空闲';
-  return { ...base, state: settle(state, now - at), detail, active, at, model };
+  let gTurns = 0, gSteps = 0;
+  try { const evr = readRecs(f.path, 128 * 1024); for (const r of evr) if (r && r.type === 'turn_started') gTurns++; } catch (e) {}
+  try { const chr = readRecs(join(dir, 'chat_history.jsonl'), 512 * 1024); for (const r of chr) { if (r && r.type === 'assistant' && Array.isArray(r.content)) for (const c of r.content) if (c && (c.type === 'tool_use' || c.type === 'tool_call' || c.type === 'function_call')) gSteps++; } } catch (e) {}
+  return { ...base, state: settle(state, now - at), detail, active, at, model, turn: gTurns, steps: gSteps };
 }
 
 /* ---------------- ZCode ----------------
@@ -526,7 +556,10 @@ function probeZCode(now) {
       }
       const active = (now - at) < ACTIVE_MS;
       if (!active) state = '空闲';
-      return { ...base, state: settle(state, now - at), detail, active, at, model, title: row.title ? shortText(row.title, 44) : '' };
+      let zTurns = 0, zSteps = 0;
+      try { const r1 = db.prepare('select count(*) as n from message where session_id = ? and data like ?').get(sid, '%"role":"user"%'); zTurns = (r1 && Number(r1.n)) || 0; } catch (e) {}
+      try { const r2 = db.prepare('select count(*) as n from model_usage where session_id = ?').get(sid); zSteps = (r2 && Number(r2.n)) || 0; } catch (e) {}
+      return { ...base, state: settle(state, now - at), detail, active, at, model, title: row.title ? shortText(row.title, 44) : '', turn: zTurns, steps: zSteps };
     } finally { try { db.close(); } catch (e) {} }
   } catch (e) {
     return { ...base, state: '未运行', detail: '', active: false, at: 0 };
