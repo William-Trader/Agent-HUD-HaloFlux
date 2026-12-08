@@ -473,9 +473,36 @@ function ingest(st) {
       el.className = 'hf-use';
       el.innerHTML = '<div class="mnow"><b>' + (avg >= 1000 ? (avg / 1000).toFixed(1) + 's' : avg + 'ms') + '</b> 均耗时</div>' +
         '<div>最长 ' + (mx >= 1000 ? (mx / 1000).toFixed(1) + 's' : mx + 'ms') + ' · 样本 ' + durs.length + '</div>';
+    } },
+    context: { label: '上下文弧', render(el, st) {
+      const U = window.__USAGE; const ags = U && U.agents ? U.agents.slice(0, 4) : [];
+      const mx = Math.max(1, ...ags.map(function (a) { return a.tokens || 0; }));
+      el.className = 'feed';
+      el.innerHTML = ags.length ? ags.map(function (a) {
+        return '<div class="arow"><b>' + esc(a.name) + '</b><i><span style="width:' + Math.max(2, Math.round((a.tokens || 0) / mx * 100)) + '%"></span></i><em>' + fmtToks(a.tokens || 0) + '</em></div>';
+      }).join('') : '<div>读取上下文用量中…</div>';
+    } },
+    phase: { label: '相位语义', render(el, st) {
+      const sess = st.sessions || []; const top = sess[0] || {}; const pend = top.currentTool;
+      let ph = '观测', sig = '静止环';
+      if (pend) { ph = '执行'; sig = '短弧顺时针跑'; }
+      else if (top.status === 'thinking') { ph = '推理'; sig = '缓慢呼吸弧'; }
+      else if ((st.feed || []).some(function (f) { return f && f.ok === false; })) { ph = '收束'; sig = '快速虚线扫'; }
+      el.className = 'feed';
+      el.innerHTML = '<div class="mnow"><b>' + ph + '</b><span class="t">' + sig + '</span></div>' +
+        '<div class="cap">' + (pend ? humanVerb(pend.name) : (top.title ? ellip(top.title, 22) : '等待任务')) + '</div>';
+    } },
+    plan: { label: '规划进度', render(el, st) {
+      const sess = st.sessions || [];
+      const steps = sess.reduce(function (a, s) { return a + (s.steps || s.step || 0); }, 0);
+      const turns = sess.reduce(function (a, s) { return a + (s.turn || 0); }, 0);
+      const prog = Math.min(1, steps / 120);
+      el.className = 'feed';
+      el.innerHTML = '<div class="mnow"><b>' + steps + '</b> 步 · ' + turns + ' 轮</div>' +
+        '<div class="arow"><i><span style="width:' + Math.round(prog * 100) + '%"></span></i><em>' + Math.round(prog * 100) + '%</em></div>';
     } }
   };
-  const MAIN_ORDER = ['now', 'tools', 'rate', 'mix', 'usage', 'agents', 'progress', 'sessions', 'errors', 'latency'];
+  const MAIN_ORDER = ['now', 'tools', 'rate', 'mix', 'usage', 'agents', 'progress', 'sessions', 'errors', 'latency', 'context', 'phase', 'plan'];
   const NATIVE_IDS = ['now', 'tools', 'rate', 'mix'];   // these four reproduce the ORIGINAL boxes exactly
   const STYLE_PANELS = {
     flow: ['now', 'tools', 'rate', 'mix'],
@@ -1029,6 +1056,9 @@ function ingest(st) {
     { id: 'grid', name: '神经 SYNAPSE' },
     { id: 'dash', name: '瀑布 CASCADE' },
     { id: 'aurora', name: '极光 AURORA' },
+    { id: 'phase', name: '相位环 PHASE' },
+    { id: 'arc', name: '上下文弧 ARC' },
+    { id: 'plan', name: '进度环 PLAN' },
   ];
   const HF_CFG = (function () {
     const d = { accent: '#8fe3ff', density: 1, labels: true, perf: 'balanced', glow: 0.6, quiet: false, colorMode: 'cat', bgMode: 'ink', bgTint: 0.6, panelStyle: 'glass', panelMain: null, panelW: null, panelCustom: false };
@@ -2276,6 +2306,157 @@ function ingest(st) {
   }
 
   /* ============================================================
+     PHASE 相位环 — the ring's MOTION SIGNATURE encodes what the focus
+     agent is really doing (Ke-wood / Michael-ZAG state semantics):
+     思考=缓慢呼吸弧 · 流式=短弧顺时针跑 · 调工具=快速虚线扫 · 等待=不画.
+     Agents sit around the ring as their own systems; failed calls pin red.
+     ============================================================ */
+  function drawPhase(x, w, h, dpr) {
+    const now = modeNow();
+    const box = modeBox(w, h);
+    const accent = HF_CFG.accent;
+    const bg = bgLayer('phase', w, h, dpr, function (g) {
+      stageBg(g, w, h, box, '#1f6f7a');
+      blitGlow(g, '#082a30', box.cx, box.cy, Math.max(w, h) * 0.42, 0.7);
+    });
+    x.drawImage(bg, 0, 0, w, h);
+    if (!now.workers.length) return;
+    const cx = box.cx, cy = box.cy;
+    const R = Math.min(box.w, box.h) * 0.30;
+    const d = readoutData(now);
+    const phase = now.phase;
+    const spin = HF_CFG.quiet ? 0 : M_T * (phase === '执行' ? 0.9 : phase === '推理' ? 0.22 : 0.4);
+    const breath = phase === '推理' ? (0.5 + 0.5 * Math.sin(M_T * 1.1)) : 1;
+    x.beginPath(); x.arc(cx, cy, R, 0, Math.PI * 2);
+    x.strokeStyle = hexA(accent, 0.10); x.lineWidth = 10 * LBL; x.stroke();
+    let arcLen, arcCol, dash;
+    if (phase === '执行') { arcLen = 0.55 + 0.3 * Math.sin(M_T * 3); arcCol = d.color; dash = []; }
+    else if (phase === '推理') { arcLen = 0.30 * breath; arcCol = accent; dash = []; }
+    else if (phase === '收束') { arcLen = 0.92; arcCol = '#78e6c1'; dash = [6 * LBL, 6 * LBL]; }
+    else { arcLen = 0.12; arcCol = accent; dash = []; }
+    x.save(); x.translate(cx, cy); x.rotate(spin); if (dash.length) x.setLineDash(dash);
+    x.beginPath(); x.arc(0, 0, R, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * arcLen);
+    x.strokeStyle = hexA(arcCol, 0.85); x.lineWidth = 7 * LBL; x.stroke(); x.setLineDash([]); x.restore();
+    if (!HF_CFG.quiet && phase !== '观测') { const ha = -Math.PI / 2 + spin + Math.PI * 2 * arcLen; blitGlow(x, arcCol, cx + Math.cos(ha) * R, cy + Math.sin(ha) * R, 20 * LBL, 0.7); }
+    const ws = now.workers;
+    ws.forEach(function (wk, i) {
+      const a0 = (i / ws.length) * Math.PI * 2 - Math.PI / 2;
+      const nx = cx + Math.cos(a0) * R, ny = cy + Math.sin(a0) * R;
+      const col = actCol(wk), load = wk.load;
+      x.beginPath(); x.arc(nx, ny, (4 + 7 * load) * LBL, 0, Math.PI * 2);
+      const ng = x.createRadialGradient(nx, ny, 0, nx, ny, (6 + 8 * load) * LBL);
+      ng.addColorStop(0, 'rgba(255,255,255,' + (0.2 + 0.7 * load) + ')'); ng.addColorStop(1, hexA(col, 0.15));
+      x.fillStyle = ng; x.fill();
+      if (load > 0.25) blitGlow(x, col, nx, ny, 18 * LBL * (0.6 + load), 0.5);
+      if (wk.calls.some(function (c) { return c.ok === false; })) {
+        const ex = cx + Math.cos(a0) * (R + 16 * LBL), ey = cy + Math.sin(a0) * (R + 16 * LBL);
+        x.beginPath(); x.moveTo(nx, ny); x.lineTo(ex, ey); x.strokeStyle = 'rgba(255,125,138,.8)'; x.lineWidth = 2 * LBL; x.stroke();
+        x.beginPath(); x.arc(ex, ey, 2.4 * LBL, 0, Math.PI * 2); x.fillStyle = '#ff7d8a'; x.fill();
+      }
+      if (HF_CFG.labels) { x.font = fsz(8, 600); x.fillStyle = hexA(load > 0.25 ? '#fff' : col, 0.8); x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(ellip(wk.name, 10), cx + Math.cos(a0) * (R + 30 * LBL), cy + Math.sin(a0) * (R + 30 * LBL)); x.textAlign = 'left'; x.textBaseline = 'alphabetic'; }
+    });
+    glassSlab(x, cx - 90 * LBL, cy - 30 * LBL, 180 * LBL, 60 * LBL, arcCol, 1);
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.font = fsz(8, 600); x.fillStyle = hexA(accent, 0.9); x.fillText('相位 · ' + phase, cx, cy - 16 * LBL);
+    x.font = fsd(18, 800); x.fillStyle = '#fff'; x.fillText(ellip(now.toolName || now.phase, 12), cx, cy + 2 * LBL);
+    x.font = fsz(8, 500); x.fillStyle = 'rgba(200,208,220,.9)'; x.fillText(ellip(now.agentName, 12) + (d.elapsedTxt ? ' · ' + d.elapsedTxt : ''), cx, cy + 20 * LBL);
+    x.textAlign = 'left'; x.textBaseline = 'alphabetic';
+    modeFurniture(x, w, box, now, 'P H A S E', '相位环 · ' + phase);
+  }
+
+  /* ============================================================
+     ARC 上下文弧 — a radial bar chart of REAL token usage per agent
+     (Michael-ZAG context arc): each source is one ring whose swept
+     angle = that agent's tokens today / the busiest agent.
+     ============================================================ */
+  function drawArc(x, w, h, dpr) {
+    const now = modeNow();
+    const box = modeBox(w, h);
+    const accent = HF_CFG.accent;
+    const bg = bgLayer('arc', w, h, dpr, function (g) {
+      stageBg(g, w, h, box, '#2a5a86');
+      blitGlow(g, '#0a1830', box.cx, box.cy, Math.max(w, h) * 0.44, 0.7);
+    });
+    x.drawImage(bg, 0, 0, w, h);
+    if (!now.workers.length) return;
+    const cx = box.cx, cy = box.cy;
+    const U = window.__USAGE || {};
+    const todayTk = (U.today && (U.today.tokens || 0)) || 0;
+    const ws = now.workers.slice(0, 8);
+    const hasU = ws.some(function (k) { return k.u && k.u.tokens > 0; });
+    const maxV = Math.max(1, ...ws.map(function (k) { return (k.u && k.u.tokens) || (k.calls.length * 1e5); }));
+    const r0 = Math.min(box.w, box.h) * 0.15, step = Math.min(22 * LBL, (Math.min(box.w, box.h) * 0.33) / Math.max(1, ws.length));
+    ws.forEach(function (wk, i) {
+      const rr = r0 + i * step;
+      const col = actCol(wk), load = wk.load;
+      const tk = (wk.u && wk.u.tokens) || (wk.calls.length * 1e5);
+      const frac = Math.max(0.04, Math.min(1, tk / maxV));
+      x.beginPath(); x.arc(cx, cy, rr, 0, Math.PI * 2);
+      x.strokeStyle = 'rgba(255,255,255,.05)'; x.lineWidth = step * 0.62; x.stroke();
+      x.beginPath(); x.arc(cx, cy, rr, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
+      x.strokeStyle = hexA(col, 0.35 + 0.55 * load); x.lineWidth = step * 0.62; x.lineCap = 'round'; x.stroke(); x.lineCap = 'butt';
+      const ha = -Math.PI / 2 + Math.PI * 2 * frac; blitGlow(x, col, cx + Math.cos(ha) * rr, cy + Math.sin(ha) * rr, 12 * LBL, 0.45);
+      if (HF_CFG.labels) { x.font = fsz(7.5, 600); x.fillStyle = hexA(col, 0.85); x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillText(ellip(wk.name, 9) + '  ' + fmtToks(tk), cx + rr + 7 * LBL, cy); x.textBaseline = 'alphabetic'; x.textAlign = 'left'; }
+    });
+    glassSlab(x, cx - 84 * LBL, cy - 26 * LBL, 168 * LBL, 52 * LBL, accent, 1);
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.font = fsz(8, 600); x.fillStyle = hexA(accent, 0.9); x.fillText('今日上下文', cx, cy - 13 * LBL);
+    x.font = fsd(17, 800); x.fillStyle = '#fff'; x.fillText(fmtToks(todayTk) + ' tok', cx, cy + 5 * LBL);
+    x.font = fsz(8, 500); x.fillStyle = 'rgba(200,208,220,.85)';
+    x.fillText((hasU ? fmtCost((U.today && U.today.costUsd) || 0) : '按 token 占比') + ' · ' + ((U.today && U.today.calls) || now.calls.length) + ' 次', cx, cy + 20 * LBL);
+    x.textAlign = 'left'; x.textBaseline = 'alphabetic';
+    modeFurniture(x, w, box, now, 'A R C', '上下文弧 · ' + ws.length + ' 源');
+  }
+
+  /* ============================================================
+     PLAN 进度环 — planning progress ring (caihao373-star/agent-halo):
+     outer fill = real cumulative steps, per-agent spokes = their real
+     turn counts, each agent a node on the ring.
+     ============================================================ */
+  function drawPlan(x, w, h, dpr) {
+    const now = modeNow();
+    const box = modeBox(w, h);
+    const accent = HF_CFG.accent;
+    const bg = bgLayer('plan', w, h, dpr, function (g) {
+      stageBg(g, w, h, box, '#1f7a4a');
+      blitGlow(g, '#08241a', box.cx, box.cy, Math.max(w, h) * 0.42, 0.7);
+    });
+    x.drawImage(bg, 0, 0, w, h);
+    if (!now.workers.length) return;
+    const cx = box.cx, cy = box.cy;
+    const sess = now.st.sessions || [];
+    const totalTurn = sess.reduce(function (a, s) { return a + (s.turn || 0); }, 0);
+    const totalStep = Math.max(1, sess.reduce(function (a, s) { return a + (s.steps || s.step || 0); }, 0));
+    const R = Math.min(box.w, box.h) * 0.26;
+    const prog = Math.min(1, totalStep / 120);
+    x.beginPath(); x.arc(cx, cy, R, 0, Math.PI * 2); x.strokeStyle = 'rgba(255,255,255,.07)'; x.lineWidth = 12 * LBL; x.stroke();
+    x.beginPath(); x.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * prog); x.strokeStyle = hexA(accent, 0.85); x.lineWidth = 12 * LBL; x.lineCap = 'round'; x.stroke(); x.lineCap = 'butt';
+    const ws = now.workers.slice(0, 8);
+    ws.forEach(function (wk, i) {
+      const a0 = (i / ws.length) * Math.PI * 2 - Math.PI / 2;
+      const nseg = Math.min(6, (wk.turn || wk.calls.length || 0));
+      for (let s = 0; s < nseg; s++) {
+        const sa = a0 + (s - (nseg - 1) / 2) * 0.05;
+        x.beginPath();
+        x.moveTo(cx + Math.cos(sa) * (R + 8 * LBL), cy + Math.sin(sa) * (R + 8 * LBL));
+        x.lineTo(cx + Math.cos(sa) * (R + 18 * LBL), cy + Math.sin(sa) * (R + 18 * LBL));
+        x.strokeStyle = hexA(actCol(wk), wk.load > 0.25 ? 0.9 : 0.4); x.lineWidth = 2.2 * LBL; x.stroke();
+      }
+      const nx = cx + Math.cos(a0) * R, ny = cy + Math.sin(a0) * R, col = actCol(wk);
+      x.beginPath(); x.arc(nx, ny, (5 + 6 * wk.load) * LBL, 0, Math.PI * 2); x.fillStyle = hexA(col, 0.85); x.fill();
+      if (wk.load > 0.25) blitGlow(x, col, nx, ny, 16 * LBL, 0.5);
+      if (HF_CFG.labels) { x.font = fsz(7.5, 600); x.fillStyle = hexA(col, 0.82); x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(ellip(wk.name, 9), cx + Math.cos(a0) * (R + 34 * LBL), cy + Math.sin(a0) * (R + 34 * LBL)); x.textAlign = 'left'; x.textBaseline = 'alphabetic'; }
+    });
+    glassSlab(x, cx - 84 * LBL, cy - 26 * LBL, 168 * LBL, 52 * LBL, accent, 1);
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.font = fsz(8, 600); x.fillStyle = hexA(accent, 0.9); x.fillText('规划进度', cx, cy - 13 * LBL);
+    x.font = fsd(16, 800); x.fillStyle = '#fff'; x.fillText('步 ' + totalStep, cx, cy + 5 * LBL);
+    x.font = fsz(8, 500); x.fillStyle = 'rgba(200,208,220,.85)'; x.fillText('轮 ' + totalTurn + ' · ' + ws.length + ' 源', cx, cy + 20 * LBL);
+    x.textAlign = 'left'; x.textBaseline = 'alphabetic';
+    modeFurniture(x, w, box, now, 'P L A N', '进度环 · ' + Math.round(prog * 100) + '%');
+  }
+
+  /* ============================================================
      NEBULA 星云 — a real emission nebula per agent: layered gas,
      dust lanes, a bright stellar core and embedded protostars.
      Each cloud is its own system; clouds never link to each other.
@@ -3130,6 +3311,9 @@ function ingest(st) {
           else if (HF_MODE === 'grid') drawGrid(s, w, h, dpr);
           else if (HF_MODE === 'dash') drawDashboard(s, w, h, dpr);
           else if (HF_MODE === 'aurora') drawAurora(s, w, h, dpr);
+      else if (HF_MODE === 'phase') drawPhase(s, w, h, dpr);
+      else if (HF_MODE === 'arc') drawArc(s, w, h, dpr);
+      else if (HF_MODE === 'plan') drawPlan(s, w, h, dpr);
           composite(x, c, fx, M_QP);
           if (HF_TRANS.from) {
             const ageT = performance.now() - HF_TRANS.start;
@@ -3184,10 +3368,10 @@ function ingest(st) {
       '  cursor:pointer;transition:.14s}',
       '.hfs-btn:hover{border-color:#4a4f59;color:#fff}',
       /* the console must sit above every other layer, or the floating panels swallow the clicks */
-      '#cpanel{z-index:900 !important}',
-      '#cpanel.open{z-index:900 !important;display:flex}',
+      '#cpanel{z-index:2147483000 !important}',
+      '#cpanel.open{z-index:2147483000 !important;display:flex}',
       '#cpanel *{pointer-events:auto}',
-      '#hf-settings-btn{z-index:901 !important}',
+      '#hf-settings-btn{z-index:2147483001 !important}',
       '.hfs-pre{display:flex;gap:5px;flex-wrap:wrap;margin-top:2px}',
       '.hfs-pre button{flex:1 1 auto;background:#12141a;border:1px solid #2b2f36;color:#b9bec7;',
       '  font:600 9.5px ' + FONT + ';padding:5px 8px;cursor:pointer;transition:.14s;white-space:nowrap}',
