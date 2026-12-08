@@ -476,11 +476,33 @@ function ingest(st) {
     } }
   };
   const MAIN_ORDER = ['now', 'tools', 'rate', 'mix', 'usage', 'agents', 'progress', 'sessions', 'errors', 'latency'];
-  function renderMainModules(st) {
-    const cfg = (HF_CFG.panelMain && HF_CFG.panelMain.length === 4) ? HF_CFG.panelMain : ['now', 'tools', 'rate', 'mix'];
+  const NATIVE_IDS = ['now', 'tools', 'rate', 'mix'];   // these four reproduce the ORIGINAL boxes exactly
+  const STYLE_PANELS = {
+    flow: ['now', 'tools', 'rate', 'mix'],
+    cloud: ['now', 'tools', 'usage', 'mix'],
+    orbital: ['now', 'agents', 'rate', 'sessions'],
+    grid: ['now', 'tools', 'errors', 'mix'],
+    dash: ['now', 'tools', 'rate', 'mix'],
+    aurora: ['now', 'usage', 'rate', 'agents']
+  };
+  function resolveSlots() {
+    const custom = !!(HF_CFG.panelCustom && HF_CFG.panelMain && HF_CFG.panelMain.length === 4);
+    const base = custom ? HF_CFG.panelMain : (STYLE_PANELS[HF_MODE] || STYLE_PANELS.flow);
+    const W = (custom && HF_CFG.panelW && HF_CFG.panelW.length === 4) ? HF_CFG.panelW : [1.4, 1.9, 1.2, 1.3];
+    const out = [];
     for (let i = 0; i < 4; i++) {
-      const el = document.getElementById('pm' + i); if (!el) continue;
-      const mo = MODULES[cfg[i]] || MODULES.now;
+      const mid = base[i] || 'now';
+      const nat = NATIVE_IDS.indexOf(mid) >= 0 ? mid : null;
+      out.push({ idx: i, native: nat, mod: nat ? null : mid, w: Math.max(0.7, Math.min(2.6, W[i] || 1.4)) });
+    }
+    return out;
+  }
+  function renderMainModules(st) {
+    const slots = resolveSlots();
+    for (const s of slots) {
+      if (s.native) continue;                 // native boxes are filled by the original renderPanels code
+      const el = document.getElementById('pm' + s.idx); if (!el) continue;
+      const mo = MODULES[s.mod] || MODULES.usage;
       try { mo.render(el, st); } catch (e) {}
     }
   }
@@ -493,9 +515,14 @@ function ingest(st) {
     wrap.innerHTML = [
       '<section class="panels" id="hf-main">',
       (function () {
-        const cfg = (HF_CFG.panelMain && HF_CFG.panelMain.length === 4) ? HF_CFG.panelMain : ['now', 'tools', 'rate', 'mix'];
-        let h = '';
-        for (let i = 0; i < 4; i++) { const mo = MODULES[cfg[i]] || MODULES.now; h += '<div class="p"><h3>' + mo.label + '</h3><div class="pbody" id="pm' + i + '"></div></div>'; }
+        const slots = resolveSlots(); let h = '';
+        for (const s of slots) {
+          if (s.native === 'now') h += '<div class="p"><h3>现在任务</h3><div class="hf-now" id="hfNowIcon">○</div><div class="hf-nowtxt" id="hfNowVerb">空闲</div><div class="cap" id="hfNowWhat">等你安排任务</div><div class="cap" id="hfNowDur"></div><div class="cap" id="hfMulti"></div><div class="cap" id="hfSys"></div></div>';
+          else if (s.native === 'tools') h += '<div class="p"><h3>工具调用</h3><div class="feed" id="hfActs"></div></div>';
+          else if (s.native === 'rate') h += '<div class="p"><h3>事件速率</h3><div class="rate-head"><b id="mRateVal">0</b><span>evt/min</span></div><canvas id="mRate"></canvas></div>';
+          else if (s.native === 'mix') h += '<div class="p"><h3>工具分布</h3><div class="feed" id="mMix"></div></div>';
+          else { const mo = MODULES[s.mod] || MODULES.usage; h += '<div class="p"><h3>' + mo.label + '</h3><div class="pbody" id="pm' + s.idx + '" data-m="' + s.mod + '"></div></div>'; }
+        }
         return h;
       })(),
       '<section class="panels hf-mini" id="hf-mini">',
@@ -514,7 +541,7 @@ function ingest(st) {
     css.textContent = [
       '#dsh-ext,#dsh-usage{display:none !important}',
       '#hf-bottom{display:block;padding:8px 12px 12px;background:linear-gradient(180deg,transparent,var(--strip,rgba(3,4,10,.5)));border-top:1px solid var(--hair,rgba(143,227,255,.18))}',
-      '#hf-main{display:grid;grid-template-columns:1.4fr 1.9fr 1.2fr 1.3fr !important;gap:8px;padding:0 !important}',
+      '#hf-main{display:grid;grid-template-columns:' + resolveSlots().map(s => s.w + 'fr').join(' ') + ' !important;gap:8px;padding:0 !important}',
       '#hf-mini{display:grid;grid-template-columns:1.15fr 1fr 1.3fr 0.95fr 0.95fr 1.1fr !important;gap:8px;padding:0 !important;margin-top:8px}',
       '#hf-bottom .p{background:var(--panel,rgba(10,13,20,.72));border:1px solid var(--line,rgba(255,255,255,.09));border-top:1px solid var(--hair,rgba(143,227,255,.28));height:clamp(100px,11vh,136px);padding:7px 10px 6px;overflow:hidden;display:flex;flex-direction:column;border-radius:3px}',
       '#hf-bottom[data-ps="glass"] .p{backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px)}',
@@ -994,7 +1021,7 @@ function ingest(st) {
     { id: 'aurora', name: '极光 AURORA' },
   ];
   const HF_CFG = (function () {
-    const d = { accent: '#8fe3ff', density: 1, labels: true, perf: 'balanced', glow: 0.6, quiet: false, colorMode: 'cat', bgMode: 'ink', bgTint: 0.6, panelStyle: 'glass', panelMain: ['now', 'tools', 'rate', 'mix'] };
+    const d = { accent: '#8fe3ff', density: 1, labels: true, perf: 'balanced', glow: 0.6, quiet: false, colorMode: 'cat', bgMode: 'ink', bgTint: 0.6, panelStyle: 'glass', panelMain: null, panelW: null, panelCustom: false };
     /* first run: pick a tier that matches the machine instead of assuming a GPU */
     try {
       const hw = navigator.hardwareConcurrency || 8;
@@ -1197,6 +1224,7 @@ function ingest(st) {
     try { document.body.dataset.hfMode = HF_MODE; } catch (e) {}
     document.querySelectorAll('.hf-mode-btn,.hfs-mb').forEach(function (b) { b.classList.toggle('on', b.dataset.mode === HF_MODE); });
     try { applyTheme(); } catch (e) {}
+    try { if (!HF_CFG.panelCustom) { PANELS_READY = false; renderPanels(LAST_STATE || { sessions: [], agents: [], feed: [], totals: {} }); } } catch (e) {}
     /* the style console follows the selected mode */
     try { if (window.__hfStyleSync) window.__hfStyleSync(); } catch (e) {}
   }
@@ -3299,37 +3327,48 @@ function ingest(st) {
     secBg.appendChild(bgNote);
 
     /* ---- 2d. main-row panel content: pick what each of the 4 boxes shows ---- */
-    const secPanel = SEC('面板 / PANELS', '下方四框内容');
+    const secPanel = SEC('面板 / PANELS', '下方四框 · 内容 / 宽度');
     const pmWrap = document.createElement('div');
+    const W_OPTS = [['0.9', '窄'], ['1.4', '标准'], ['1.9', '宽'], ['2.6', '特大']];
+    function ensureCustom() {
+      if (!HF_CFG.panelCustom) {
+        const base = STYLE_PANELS[HF_MODE] || STYLE_PANELS.flow;
+        HF_CFG.panelMain = base.slice(); HF_CFG.panelW = [1.4, 1.9, 1.2, 1.3]; HF_CFG.panelCustom = true;
+      }
+    }
+    function rebuildPanels() { hfSaveCfg(); PANELS_READY = false; try { renderPanels(LAST_STATE || { sessions: [], agents: [], feed: [], totals: {} }); } catch (e) {} }
     function renderPanelPickers() {
       pmWrap.textContent = '';
-      const cfg = (HF_CFG.panelMain && HF_CFG.panelMain.length === 4) ? HF_CFG.panelMain : ['now', 'tools', 'rate', 'mix'];
-      for (let i = 0; i < 4; i++) {
-        const row = document.createElement('div');
-        row.className = 'hfs-row';
+      const slots = resolveSlots();
+      for (const s of slots) {
+        const i = s.idx, cur = s.native || s.mod;
+        const row = document.createElement('div'); row.className = 'hfs-row';
         row.appendChild(document.createTextNode('框 ' + (i + 1)));
         const sel = document.createElement('select');
         MAIN_ORDER.forEach(function (mid) {
-          const op = document.createElement('option');
-          op.value = mid; op.textContent = MODULES[mid].label; op.selected = cfg[i] === mid;
-          sel.appendChild(op);
+          const op = document.createElement('option'); op.value = mid; op.textContent = MODULES[mid].label;
+          op.selected = cur === mid; sel.appendChild(op);
         });
-        sel.onchange = function () {
-          if (!HF_CFG.panelMain || HF_CFG.panelMain.length !== 4) HF_CFG.panelMain = cfg.slice();
-          HF_CFG.panelMain[i] = sel.value;
-          hfSaveCfg();
-          PANELS_READY = false;
-          try { renderPanels(LAST_STATE || { sessions: [], agents: [], feed: [], totals: {} }); } catch (e) {}
-        };
+        sel.onchange = function () { ensureCustom(); HF_CFG.panelMain[i] = sel.value; rebuildPanels(); renderPanelPickers(); };
         row.appendChild(sel);
+        const wsel = document.createElement('select'); wsel.title = '框宽度'; wsel.style.maxWidth = '68px'; wsel.style.marginLeft = '6px';
+        let matched = false;
+        W_OPTS.forEach(function (o) { const op = document.createElement('option'); op.value = o[0]; op.textContent = o[1]; if (Math.abs(s.w - parseFloat(o[0])) < 0.06) { op.selected = true; matched = true; } wsel.appendChild(op); });
+        if (!matched) { const op = document.createElement('option'); op.value = String(s.w); op.textContent = '宽 ' + s.w; op.selected = true; wsel.appendChild(op); }
+        wsel.onchange = function () { ensureCustom(); HF_CFG.panelW[i] = parseFloat(wsel.value); rebuildPanels(); renderPanelPickers(); };
+        row.appendChild(wsel);
         pmWrap.appendChild(row);
       }
     }
     renderPanelPickers();
     secPanel.appendChild(pmWrap);
-    const pNote = document.createElement('div');
-    pNote.className = 'hfs-note';
-    pNote.textContent = '下方主行四个框可各自切换内容（现在任务 / 工具调用 / 事件速率 / 工具分布 / 用量费用 / 其他AI / 进度 / 会话 / 报错 / 耗时分布），即时生效并保存。';
+    const resetBtn = document.createElement('button');
+    resetBtn.textContent = '恢复默认 · 跟随当前风格';
+    resetBtn.style.cssText = 'margin-top:6px;padding:5px 10px;background:#1b1f27;color:#dfe3ea;border:1px solid #2c313b;border-radius:4px;cursor:pointer;font-size:11px';
+    resetBtn.onclick = function () { HF_CFG.panelCustom = false; HF_CFG.panelMain = null; HF_CFG.panelW = null; rebuildPanels(); renderPanelPickers(); };
+    secPanel.appendChild(resetBtn);
+    const pNote = document.createElement('div'); pNote.className = 'hfs-note';
+    pNote.textContent = '默认：下方四框完全沿用原版布局，并按当前风格自动微调（星云/星轨/神经/极光各有侧重），铺满整行。只有改动某框内容或宽度后才进入自定义模式；「恢复默认」即回到跟随风格的原始排布。';
     secPanel.appendChild(pNote);
 
     /* ---- 3. density / glow ---- */
